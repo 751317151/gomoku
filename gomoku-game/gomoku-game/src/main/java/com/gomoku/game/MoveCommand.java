@@ -64,6 +64,11 @@ public class MoveCommand {
         return new MoveCommand(-1, -1, -1, -1, actionIndex);
     }
 
+    /** 行动序号附带坐标（例如隐藏舰队的坐标攻击）。 */
+    public static MoveCommand actionAt(int actionIndex, int row, int col) {
+        return new MoveCommand(row, col, -1, -1, actionIndex);
+    }
+
     /**
      * 带目标的出招（卡牌：火球指定敌方英雄/随从，鼓舞指定己方随从）。
      *
@@ -72,6 +77,11 @@ public class MoveCommand {
      */
     public static MoveCommand withTarget(int actionIndex, int targetSide, int targetIndex) {
         return new MoveCommand(-1, -1, -1, -1, actionIndex, targetSide, targetIndex);
+    }
+
+    /** 行动序号同时携带坐标和目标元数据（例如战舰的部署格与方向）。 */
+    public static MoveCommand withTargetAt(int actionIndex, int row, int col, int targetSide, int targetIndex) {
+        return new MoveCommand(row, col, -1, -1, actionIndex, targetSide, targetIndex);
     }
 
     /** 是否携带目标 */

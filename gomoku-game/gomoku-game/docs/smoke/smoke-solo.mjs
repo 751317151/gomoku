@@ -12,6 +12,7 @@ const GAMES = [
   { type: 'CHECKERS', name: '西洋跳棋' },
   { type: 'JUNGLE', name: '斗兽棋' },
   { type: 'DARK_CHESS', name: '暗棋' },
+  { type: 'BATTLESHIP', name: '战舰' },
   { type: 'FLIGHT_CHESS', name: '飞行棋' },
   { type: 'CONNECT4', name: '四子棋' },
   { type: 'ULTIMATE_TTT', name: '终极井字棋' },
@@ -22,6 +23,7 @@ const GAMES = [
   { type: 'QUIZ', name: '答题对战' },
   { type: 'DICE_RACE', name: '骰子竞速' },
   { type: 'GEM_AUCTION', name: '宝石拍卖' },
+  { type: 'LIARS_DICE', name: '骰盅吹牛' },
   { type: 'BLACKJACK', name: '21 点' },
   { type: 'HIGH_CARD', name: '比大小' },
   { type: 'UNO', name: 'UNO 对战' },
@@ -103,7 +105,7 @@ function soloStart(gameType) {
         { gameState: s.gameState, errs: s.errs });
       assert(s.myStone > 0, `${g.name} 分配到我方棋色`, { myStone: s.myStone });
       // 非棋盘玩法应该有 view
-      if (['RPG', 'CARD', 'NIM', 'QUIZ', 'DICE_RACE', 'GEM_AUCTION', 'BLACKJACK', 'HIGH_CARD', 'UNO'].includes(g.type)) {
+      if (['RPG', 'CARD', 'NIM', 'QUIZ', 'DICE_RACE', 'GEM_AUCTION', 'LIARS_DICE', 'BLACKJACK', 'HIGH_CARD', 'UNO'].includes(g.type)) {
         assert(!!s.view, `${g.name} 开局即下发 view`, { hasView: !!s.view });
       }
       started.push(g.name);

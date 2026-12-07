@@ -6,6 +6,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.actuate.health.Status;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -17,6 +18,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.*;
 
@@ -305,6 +307,136 @@ class GameArchiveTest {
     }
 
     @Test
+    void concurrentServicesShareOneArchiveWriteLane() throws Exception {
+        GameRecordService first = open();
+        GameRecordService second = open();
+        ExecutorService pool = Executors.newFixedThreadPool(6);
+        try {
+            List<Callable<Void>> calls = new ArrayList<>();
+            for (int i = 0; i < 18; i++) {
+                final int index = i;
+                calls.add(() -> {
+                    GameRecordService service = (index & 1) == 0 ? first : second;
+                    service.saveAsync(game("MULTI-SERVICE-" + index, "identity-" + index,
+                            "玩家" + index, "GOMOKU", "WIN", todayAtNoon() + index));
+                    return null;
+                });
+            }
+            for (Future<Void> call : pool.invokeAll(calls)) call.get(10, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+        first.flushForTest();
+        second.flushForTest();
+        assertEquals(18, first.getRecordCount() + second.getRecordCount());
+        assertEquals(18, Files.readAllLines(dir.resolve("index.jsonl")).size());
+    }
+
+    @Test
+    void duplicateRecordAcrossServicesDoesNotAppendJournalTwice() throws Exception {
+        GameRecordService first = open();
+        GameRecordService second = open();
+        first.saveAsync(game("CROSS-PROCESS-DUP", "identity", "玩家", "GOMOKU", "WIN", todayAtNoon()));
+        first.flushForTest();
+        second.saveAsync(game("CROSS-PROCESS-DUP", "identity", "玩家", "GOMOKU", "WIN", todayAtNoon()));
+        second.flushForTest();
+        assertEquals(1, Files.readAllLines(dir.resolve("index.jsonl")).size());
+        assertEquals(1, second.getIdentityRecords("identity").size());
+    }
+
+    @Test
+    void processLockBlocksAnotherJvmStyleWriterUntilReleased() throws Exception {
+        GameRecordService records = open();
+        try (ExternalArchiveLock holder = holdArchiveLock("lock-held")) {
+            records.saveAsync(game("PROCESS-LOCK", "process", "进程", "GOMOKU", "WIN", todayAtNoon()));
+            Thread.sleep(200);
+            assertEquals(1, ((Number) records.getStorageStatus().get("pendingRecords")).intValue(),
+                    "另一个 JVM 持锁时归档队列应保持等待");
+            assertFalse(Files.exists(dir.resolve("index.jsonl")), "释放文件锁前不能追加归档日志");
+            holder.releaseAndAwait();
+            records.flushForTest();
+            assertEquals(1, Files.readAllLines(dir.resolve("index.jsonl")).size());
+        }
+    }
+
+    @Test
+    void shutdownDrainsPendingRecordAfterExternalLockIsReleased() throws Exception {
+        GameRecordService records = open();
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try (ExternalArchiveLock holder = holdArchiveLock("shutdown-lock")) {
+            records.saveAsync(game("SHUTDOWN-DRAIN", "shutdown", "停机", "GOMOKU", "WIN", todayAtNoon()));
+            CountDownLatch stoppingStarted = new CountDownLatch(1);
+            Future<?> stopping = pool.submit(() -> { stoppingStarted.countDown(); records.shutdown(); });
+            assertTrue(stoppingStarted.await(5, TimeUnit.SECONDS));
+            Thread.sleep(200);
+            assertFalse(stopping.isDone(), "持锁期间停机应等待待写记录，而非直接取消");
+            assertEquals(1, ((Number) records.getStorageStatus().get("pendingRecords")).intValue());
+            holder.releaseAndAwait();
+            stopping.get(20, TimeUnit.SECONDS);
+            assertEquals(1, Files.readAllLines(dir.resolve("index.jsonl")).size());
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private ExternalArchiveLock holdArchiveLock(String name) throws Exception {
+        Path ready = dir.resolve(name + ".ready");
+        Path release = dir.resolve(name + ".release");
+        Path output = dir.resolve(name + "-process.log");
+        String java = Path.of(System.getProperty("java.home"), "bin", isWindows() ? "java.exe" : "java").toString();
+        // The probe only needs JDK classes. Its own location also works with in-process Surefire.
+        String classpath = Path.of(ArchiveLockProcessProbe.class.getProtectionDomain()
+                .getCodeSource().getLocation().toURI()).toString();
+        Process process = new ProcessBuilder(java, "-Xms16m", "-Xmx64m", "-XX:ActiveProcessorCount=2",
+                "-cp", classpath, ArchiveLockProcessProbe.class.getName(),
+                dir.resolve("archive.sqlite.lock").toString(), ready.toString(), release.toString())
+                .redirectErrorStream(true).redirectOutput(output.toFile()).start();
+        ExternalArchiveLock holder = new ExternalArchiveLock(process, release, output);
+        try {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (!Files.exists(ready) && process.isAlive() && System.nanoTime() < deadline) Thread.sleep(10);
+            assertTrue(Files.exists(ready), () -> "独立 JVM 应先取得归档文件锁：" + holder.diagnostics());
+            return holder;
+        } catch (Throwable failure) {
+            holder.close();
+            throw failure;
+        }
+    }
+
+    private static final class ExternalArchiveLock implements AutoCloseable {
+        final Process process;
+        final Path release;
+        final Path output;
+
+        ExternalArchiveLock(Process process, Path release, Path output) {
+            this.process = process; this.release = release; this.output = output;
+        }
+
+        String diagnostics() {
+            try { return Files.readString(output); }
+            catch (Exception failure) { return failure.toString(); }
+        }
+
+        void releaseAndAwait() throws Exception {
+            Files.writeString(release, "release");
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS), () -> "锁持有子进程未退出：" + diagnostics());
+            assertEquals(0, process.exitValue(), this::diagnostics);
+        }
+
+        @Override public void close() throws Exception {
+            Files.writeString(release, "release");
+            if (!process.waitFor(10, TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                assertTrue(process.waitFor(5, TimeUnit.SECONDS), "锁探针清理后仍未退出");
+            }
+        }
+    }
+
+    private static boolean isWindows() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+    }
+
+    @Test
     void databaseWriteFailureRetriesAfterJournalWithoutAppendingTheGameTwice() throws Exception {
         GameRecordService records = open();
         GameRecordHealthIndicator health = new GameRecordHealthIndicator(records);
@@ -325,6 +457,34 @@ class GameArchiveTest {
         assertEquals(Status.UP, health.health().getStatus());
         assertEquals(1, Files.readAllLines(dir.resolve("index.jsonl")).size(), "索引失败重试不能再次追加同一摘要");
         assertEquals(75, new PlayerProgressService(open()).getProgress("a").get("xp"));
+    }
+
+    @Test
+    void storageStatusReportsPendingAgeAndStallBoundary() throws Exception {
+        GameRecordService records = open();
+        assertEquals(0L, ((Number) records.getStorageStatus().get("oldestPendingAgeMs")).longValue());
+        assertEquals(false, records.getStorageStatus().get("stalled"));
+    }
+
+    @Test
+    void healthTurnsDownWhenPendingRecordAgeCrossesStallTimeout() throws Exception {
+        GameRecordService records = open();
+        GameRecordHealthIndicator health = new GameRecordHealthIndicator(records);
+        Files.createDirectory(dir.resolve("index.jsonl"));
+        records.saveAsync(game("STALL-HEALTH", "stall", "积压", "GOMOKU", "WIN", todayAtNoon()));
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (((Number) records.getStorageStatus().get("failedRecords")).longValue() == 0
+                && System.nanoTime() < deadline) Thread.sleep(10);
+        assertEquals(Status.DOWN, health.health().getStatus());
+        @SuppressWarnings("unchecked") Map<String, Object> queue =
+                (Map<String, Object>) ReflectionTestUtils.getField(records, "pending");
+        Object pendingRecord = queue.values().iterator().next();
+        ReflectionTestUtils.setField(pendingRecord, "enqueuedAt",
+                System.currentTimeMillis() - GameRecordService.PENDING_HEALTH_TIMEOUT_MS - 1);
+        Map<String, Object> pending = records.getStorageStatus();
+        assertTrue(((Number) pending.get("oldestPendingAgeMs")).longValue() >= GameRecordService.PENDING_HEALTH_TIMEOUT_MS);
+        assertEquals(true, pending.get("stalled"));
+        assertEquals(Status.DOWN, health.health().getStatus());
     }
 
     @Test

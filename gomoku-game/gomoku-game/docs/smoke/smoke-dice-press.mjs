@@ -44,6 +44,7 @@ try {
   for (let index=0;index<4;index++) {
     const client=await connect();
     const guest=await (await fetch(REST+'/api/guest',{method:'POST'})).json();
+    client.token = guest.token;
     client.send({type:'JOIN',gameType:'DICE_RACE',playerCount:4,playerName:'冲刺'+(index+1),guestToken:guest.token,
       ...(index ? {roomId:seats[0].room} : {createRoom:true})});
     await until(()=>client.room && client.session,'入座'); seats.push(client);
@@ -87,7 +88,7 @@ try {
       if(!checkedReconnect) {
         const old=pending[0], session=old.session, index=seats.indexOf(old);
         old.socket.close(); await until(()=>old.socket.readyState===WebSocket.CLOSED,'断开');
-        const fresh=await connect(); fresh.send({type:'RECONNECT',sessionId:session});
+        const fresh=await connect(); fresh.token=old.token; fresh.send({type:'RECONNECT',sessionId:session,guestToken:fresh.token});
         await until(()=>fresh.view?.phase==='PRESS' && fresh.side===old.side,'加掷阶段重连');
         check('重连恢复首骰待收分护盾与合法行动',fresh.seq===old.seq && fresh.id===old.id
           && JSON.stringify(fresh.view)===JSON.stringify(old.view));

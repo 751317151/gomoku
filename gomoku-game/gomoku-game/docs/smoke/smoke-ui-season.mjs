@@ -75,8 +75,9 @@ class Cdp {
   await cdp.send('Page.navigate', { url: APP });
   await waitUntil(() => cdp.eval("typeof joinGame === 'function'"), '登录页就绪');
   await cdp.eval("try{localStorage.removeItem('gomoku_guest');localStorage.setItem('gomoku_onboarded','1');}catch(_){ }");
+  const beforeReload = await cdp.eval('performance.timeOrigin');
   await cdp.send('Page.reload', { ignoreCache: true });
-  await waitUntil(() => cdp.eval("typeof joinGame === 'function'"), '重载后登录页');
+  await waitUntil(() => cdp.eval("performance.timeOrigin !== " + beforeReload + " && typeof joinGame === 'function' && restoreAccountDone"), '重载后登录页');
   await cdp.eval("document.getElementById('ws-url').value = " + JSON.stringify(WS_URL) + "; document.getElementById('player-name').value = '赛季UI'; joinGame();");
   await waitUntil(() => cdp.eval("document.getElementById('lobby-screen').style.display === 'block'"), '进入大厅');
 
@@ -85,11 +86,11 @@ class Cdp {
   check('初始为 ELO 总榜', await cdp.eval("leaderboardMode === 'elo' && document.getElementById('season-banner').hidden"));
 
   // 2. 切到本周活跃
-  await cdp.eval("toggleLeaderboardMode()");
-  check('切到本周活跃', await cdp.eval("leaderboardMode === 'weekly' && document.getElementById('lb-mode-toggle').textContent === '赛季段位'"));
+  await cdp.eval("document.querySelector('[data-lb-mode=weekly]').click()");
+  check('切到本周活跃', await cdp.eval("leaderboardMode === 'weekly' && document.querySelector('[data-lb-mode=weekly]').getAttribute('aria-pressed') === 'true'"));
 
   // 3. 再切到赛季，横幅出现、榜单渲染
-  await cdp.eval("toggleLeaderboardMode()");
+  await cdp.eval("document.querySelector('[data-lb-mode=season]').click()");
   await waitUntil(() => cdp.eval("leaderboardMode === 'season' && !document.getElementById('season-banner').hidden"), '进入赛季模式');
   // 横幅是异步 fetch 填充，必须等它真正有文案，而不是仅不隐藏
   await waitUntil(() => cdp.eval("(document.getElementById('season-banner').textContent||'').includes('青铜')"), '赛季横幅填充完成', 10000);
@@ -101,7 +102,7 @@ class Cdp {
   await cdp.shot(OUT + '/season-ui.png');
 
   // 4. 再切回 ELO，横幅隐藏
-  await cdp.eval("toggleLeaderboardMode()");
+  await cdp.eval("document.querySelector('[data-lb-mode=elo]').click()");
   check('切回 ELO 横幅隐藏', await cdp.eval("leaderboardMode === 'elo' && document.getElementById('season-banner').hidden"));
 
   console.log(failed === 0

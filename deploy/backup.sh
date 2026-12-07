@@ -6,6 +6,7 @@ set -eu
 project="${1:-gomoku}"
 out_dir="${2:-backups}"
 keep="${3:-7}"
+health_timeout="${HEALTH_TIMEOUT_SECONDS:-120}"
 
 cd "$(dirname "$0")/.."
 volume="${project}_gomoku-data"
@@ -21,6 +22,14 @@ docker compose -p "$project" -f docker-compose.yml stop app
 restart() {
   echo "重新启动应用..."
   docker compose -p "$project" -f docker-compose.yml start app
+  deadline=$(( $(date +%s) + health_timeout ))
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    status="$(docker inspect "${project}-app-1" --format '{{.State.Health.Status}}' 2>/dev/null || true)"
+    [ "$status" = "healthy" ] && { echo "PASS 应用已恢复健康"; return; }
+    sleep 1
+  done
+  echo "应用重启后健康检查超时，请立即查看 docker logs" >&2
+  return 1
 }
 trap restart EXIT INT TERM
 

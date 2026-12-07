@@ -1,6 +1,7 @@
 package com.gomoku.dto;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 房间数据 DTO（用于 GAME_START/ROOM_INFO 等消息的 data 字段）
@@ -50,6 +51,10 @@ public class RoomDataDto {
     private Object view;
     /** 结算后的再来一局准备状态；对局中可能为 null */
     private RematchStateDto rematch;
+    /** 公共座位连接状态：观战与重连不依赖曾经收到过的文字通知。 */
+    private ConnectionStateDto connectionState;
+    /** 房间内最近聊天记录；仅存于内存，供重连/观战恢复上下文。 */
+    private List<Map<String, String>> chatHistory;
 
     public RoomDataDto() {}
 
@@ -73,4 +78,10 @@ public class RoomDataDto {
 
     public RematchStateDto getRematch() { return rematch; }
     public void setRematch(RematchStateDto rematch) { this.rematch = rematch; }
+
+    public ConnectionStateDto getConnectionState() { return connectionState; }
+    public void setConnectionState(ConnectionStateDto connectionState) { this.connectionState = connectionState; }
+
+    public List<Map<String, String>> getChatHistory() { return chatHistory; }
+    public void setChatHistory(List<Map<String, String>> chatHistory) { this.chatHistory = chatHistory; }
 }

@@ -119,6 +119,29 @@ public class SeasonService {
         return (String) tierFor(points).get("tier");
     }
 
+    /**
+     * 当前赛季个人摘要（不含榜单），供玩家名片等轻量展示。
+     * 与 tierOf 共用同一口径：只认真人对局，赛季分 = 胜 3 + 平 1。
+     */
+    public synchronized Map<String, Object> summaryFor(String identityId) {
+        settlePastSeasons();
+        LocalDate today = today();
+        LocalDate seasonStart = today.withDayOfMonth(1);
+        LocalDate seasonEnd = seasonStart.plusMonths(1);
+        long since = seasonStart.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        long until = seasonEnd.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("seasonId", seasonIdOf(seasonStart));
+        result.put("label", seasonStart.getYear() + " 年 " + seasonStart.getMonthValue() + " 月赛季");
+        result.put("daysLeft", (int) java.time.temporal.ChronoUnit.DAYS.between(today, seasonEnd));
+        Map<String, Object> stats = identityId == null
+                ? new LinkedHashMap<>() : records.getSeasonStats(identityId, since, until);
+        int points = intOf(stats.get("points"));
+        result.putAll(stats);
+        result.putAll(tierFor(points));
+        if (points <= 0) result.put("tier", null); // 未计分不冒充青铜段位
+        return result;
+    }
     /** 某身份的赛季称号历史（按赛季倒序），供「我的赛季称号」展示 */
     public synchronized List<Map<String, Object>> settlementHistory(String identityId) {
         List<Map<String, Object>> history = new ArrayList<>();

@@ -6,11 +6,19 @@ import com.google.gson.Gson;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -100,6 +108,109 @@ class FlightChessRoomTest {
         Object view = root.get("view");
         assertTrue(view instanceof Map, "GAME_START 应带 view：" + data);
         return (Map<?, ?>) view;
+    }
+
+    static Stream<Arguments> archivedExits() {
+        return Stream.of(2, 4).flatMap(count -> IntStream.rangeClosed(1, count).boxed()
+                .flatMap(winner -> Stream.of(false, true).map(leave -> Arguments.of(count, winner, leave))));
+    }
+
+    @ParameterizedTest(name = "{0} seats, winner {1}, leave={2}")
+    @MethodSource("archivedExits")
+    void terminalExitsPersistPublicSeatsWithoutAddingActions(int count, int winner, boolean leave,
+                                                           @TempDir Path directory) throws Exception {
+        Path archive = directory.resolve("games");
+        GameRecordService records = new GameRecordService(archive);
+        records.init();
+        String recordId;
+        int expectedMoves = count == 4 ? count * 2 : 0;
+        List<Integer> inactive = IntStream.rangeClosed(1, count).filter(side -> side != winner)
+                .boxed().collect(java.util.stream.Collectors.toList());
+        String roomId = "ROOM-FLIGHT-ARCHIVE-" + count + "-" + winner + "-" + leave;
+        try (TestRoom test = new TestRoom(roomId, count)) {
+            test.room.setRecordService(records);
+            FlightChessBoard engine = (FlightChessBoard) test.room.getEngine();
+            if (count == 4) {
+                // All four seats launch and move normally using deterministic dice, not injected positions.
+                engine.setRandomForTest(new Random() {
+                    private int roll;
+                    @Override public int nextInt(int bound) { return roll++ % 2 == 0 ? 5 : 2; }
+                });
+            }
+            for (int side = 1; side <= count; side++) test.add("归档座位" + side);
+            for (int move = 0; move < expectedMoves; move++) {
+                int side = engine.getCurrentTurn();
+                List<int[]> legal = engine.legalMoves(side);
+                assertFalse(legal.isEmpty(), "固定骰子应使当前座位有合法走子");
+                int[] command = legal.get(0);
+                assertTrue(test.room.handleMove(test.players.get(side - 1), command[0], command[1],
+                        command[2], command[3], engine.getMoveSeq() + 1));
+            }
+            if (count == 4) for (int side = 1; side <= count; side++)
+                assertTrue(engine.getPiecePosition(side, 0) > 0, "每席都应有真正离开基地的棋子");
+            int moveSeq = engine.getMoveSeq();
+            List<int[]> history = new ArrayList<>(engine.getMoveHistory());
+            for (int side : inactive) {
+                Player exiting = test.players.get(side - 1);
+                if (leave) test.room.removePlayer(exiting);
+                else test.room.surrender(exiting);
+                assertEquals(expectedMoves, engine.getMoveCount(), "离场不能增加实际行动数");
+                assertEquals(moveSeq, engine.getMoveSeq(), "离场不能推进协议序号");
+            }
+            assertEquals(GameRoom.State.FINISHED, test.room.getState());
+            assertEquals(winner, engine.getWinner());
+            assertEquals(expectedMoves, engine.getMoveHistory().size());
+            for (int move = 0; move < history.size(); move++) assertArrayEquals(history.get(move), engine.getMoveHistory().get(move));
+            records.flushForTest();
+            GameRecord summary = records.getRecentGames(10, "FLIGHT_CHESS").get(0);
+            recordId = summary.getId();
+            assertEquals(inactive, summary.getTerminalInactiveSides(), "精简公开摘要应保留全部离场席");
+            Map<String, Object> publicView = records.getRecentGameViews(10, "FLIGHT_CHESS").get(0);
+            assertEquals(inactive, publicView.get("terminalInactiveSides"), "公开列表 API 应保留离场席");
+            assertFalse(publicView.containsKey("view"));
+            GameRecord detail = records.getRecord(recordId);
+            assertEquals(inactive, detail.getTerminalInactiveSides());
+            assertEquals(expectedMoves, detail.getMoveCount());
+            assertEquals(expectedMoves, detail.getMoveHistory().size());
+            assertEquals(expectedMoves, detail.getMoveEffects().size());
+            for (GameRecord.Participant participant : detail.getParticipants())
+                assertEquals(participant.getSide() == winner ? "WIN" : "LOSE", participant.getResult());
+            assertFalse(new Gson().toJsonTree(detail).getAsJsonObject().has("view"), "公开存档不应包含完整引擎视图");
+            assertTrue(Files.readString(archive.resolve(recordId + ".json")).contains("terminalInactiveSides"));
+        } finally { records.shutdown(); }
+        GameRecordService restored = new GameRecordService(archive);
+        try {
+            restored.init();
+            GameRecord detail = restored.getRecord(recordId);
+            assertEquals(inactive, detail.getTerminalInactiveSides(), "真实关闭重建应保留全部离场席");
+            assertEquals(expectedMoves, detail.getMoveHistory().size());
+            assertEquals(expectedMoves, detail.getMoveEffects().size());
+            assertEquals(inactive, restored.getRecentGameViews(10, "FLIGHT_CHESS").get(0).get("terminalInactiveSides"));
+        } finally { restored.shutdown(); }
+    }
+
+    @Test
+    void participationRemainsIndependentOfTurnAndTerminalState() {
+        FlightChessBoard engine = new FlightChessBoard(new FixedRandom(3));
+        engine.configurePlayers(4);
+        engine.beginTurnRoll();
+        for (int side = 1; side <= 4; side++) assertTrue(engine.isActive(side));
+        for (int invalid : new int[]{Integer.MIN_VALUE, -1, 0, 5, Integer.MAX_VALUE})
+            assertFalse(engine.isActive(invalid), "未配置的座位没有参赛资格");
+        assertTrue(engine.forfeit(2));
+        assertFalse(engine.isActive(2));
+        assertTrue(engine.isActive(1));
+        assertTrue(engine.isActive(3));
+        assertTrue(engine.forfeit(3));
+        assertTrue(engine.forfeit(4));
+        assertTrue(engine.isOver());
+        assertTrue(engine.isActive(1), "终局不能把存活胜者也标记为离场");
+        for (int side = 2; side <= 4; side++) assertFalse(engine.isActive(side));
+        engine.reset();
+        for (int side = 1; side <= 4; side++) assertTrue(engine.isActive(side));
+        engine.configurePlayers(2);
+        assertFalse(engine.isActive(3));
+        assertFalse(engine.isActive(4));
     }
 
     @Test
@@ -208,6 +319,42 @@ class FlightChessRoomTest {
             }
             assertTrue(((List<?>) effects.get(4)).size() > 0, "到达终点应带完整快照效果");
             assertEquals("NORMAL", data.get("finishReason"), "正常终局不应误报认输");
+        }
+    }
+
+    @Test
+    void finalForfeitProvidesSamePublicViewToSettlementAndReconnect() {
+        try (TestRoom test = new TestRoom("ROOM-FLIGHT-FINAL-FORFEIT", 2)) {
+            Player survivor = test.add("留场玩家");
+            Player leaver = test.add("退出玩家");
+
+            test.room.surrender(leaver);
+
+            GameMessage over = test.waitFor(survivor, GameMessage.Type.GAME_OVER, 2000);
+            assertNotNull(over, "最后一位对手退出后应收到 GAME_OVER");
+            Map<?, ?> data = new Gson().fromJson(over.getData(), Map.class);
+            assertTrue(data.get("view") instanceof Map, "结算应包含最终飞行棋视图");
+            Map<?, ?> settlementView = (Map<?, ?>) data.get("view");
+            List<?> seats = (List<?>) settlementView.get("players");
+            Map<?, ?> survivorSeat = seats.stream().map(Map.class::cast)
+                    .filter(seat -> ((Number) seat.get("side")).intValue() == survivor.getStone())
+                    .findFirst().orElseThrow();
+            Map<?, ?> leaverSeat = seats.stream().map(Map.class::cast)
+                    .filter(seat -> ((Number) seat.get("side")).intValue() == leaver.getStone())
+                    .findFirst().orElseThrow();
+            assertFalse((Boolean) survivorSeat.get("eliminated"));
+            assertTrue((Boolean) leaverSeat.get("eliminated"));
+
+            var reconnect = test.room.buildSyncDataForReconnect(survivor);
+            Map<?, ?> reconnectView = (Map<?, ?>) reconnect.getView();
+            List<?> reconnectSeats = (List<?>) reconnectView.get("players");
+            Map<?, ?> reconnectLeaver = reconnectSeats.stream().map(Map.class::cast)
+                    .filter(seat -> ((Number) seat.get("side")).intValue() == leaver.getStone())
+                    .findFirst().orElseThrow();
+            assertTrue((Boolean) reconnectView.get("over"));
+            assertTrue((Boolean) reconnectLeaver.get("eliminated"),
+                    "重连视图也应保留退出座位的终局状态");
+            assertNotNull(reconnect.getGameOver(), "结算重连应恢复 GAME_OVER");
         }
     }
 

@@ -2,7 +2,8 @@
 // 1) 匿名 REST 返回 3 条可解释推荐，不要求登录；
 // 2) 真人公开等待房进入总览后，该玩法成为首条推荐；
 // 3) 点推荐卡会选中对应玩法、回到全部分类并刷新房间列表；
-// 4) 桌面与 390px 手机无横向溢出，卡片触控高度不缩水。
+// 4) 推荐玩法名称有原生键盘选择控件，Tab 可达，Enter/Space 只选择、不自动入房；
+// 5) 桌面与 390px 手机无横向溢出，卡片触控高度不缩水。
 // 默认自带隔离数据和动态端口；设置 APP_URL/REST_URL/WS_URL 可复用已启动服务。
 // 设置 CDP_PORT 可复用已启动 Chrome，否则脚本使用独立临时 profile 启动 Chrome。
 import { spawn } from 'node:child_process';
@@ -282,6 +283,44 @@ try {
     "document.getElementById('lobby-screen').style.display === 'block'"), '大厅'));
   check('大厅渲染 3 张推荐卡', await waitUntil(() => cdp.eval(
     "document.querySelectorAll('#recommendation-strip .recommendation-card').length === 3"), '推荐卡'));
+  const keyboardChoice = await cdp.eval(
+    "(() => { const buttons=[...document.querySelectorAll('#recommendation-strip [data-recommend-select]')];"
+    + "if(buttons.length<2)return {count:buttons.length};buttons[0].focus();"
+    + "return {count:buttons.length,type:buttons[1].dataset.recommendSelect,labels:buttons.map(x=>x.getAttribute('aria-label'))};})()");
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+  const keyboardFocus = await cdp.eval(
+    "(() => { const button=document.querySelectorAll('#recommendation-strip [data-recommend-select]')[1];"
+    + "return {focused:document.activeElement===button,focusVisible:button.matches(':focus-visible'),"
+    + "outline:getComputedStyle(button).outlineStyle};})()");
+  check('Tab 从第一张推荐按钮移动到下一张并显示焦点', keyboardFocus.focused
+    && keyboardFocus.focusVisible && keyboardFocus.outline !== 'none', JSON.stringify(keyboardFocus));
+  check('三张推荐均提供有名称的原生玩法选择按钮', keyboardChoice.count === 3
+    && keyboardChoice.labels.every(label => label && label.startsWith('选择')), JSON.stringify(keyboardChoice));
+  if (keyboardChoice.type) {
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter',
+      windowsVirtualKeyCode: 13, text: String.fromCharCode(13), unmodifiedText: String.fromCharCode(13) });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  }
+  check('Enter 只选中推荐玩法且不自动入房', keyboardChoice.type && await waitUntil(() => cdp.eval(
+    "gameState === 'LOBBY' && !roomId && selectedGameType === " + JSON.stringify(keyboardChoice.type)), '键盘选择推荐玩法'));
+  const spaceType = await cdp.eval(
+    "document.querySelectorAll('#recommendation-strip [data-recommend-select]')[2]?.dataset.recommendSelect||''");
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+  check('再次按 Tab 到达第三张推荐玩法按钮', spaceType && await cdp.eval(
+    "document.activeElement===document.querySelectorAll('#recommendation-strip [data-recommend-select]')[2]"));
+  if (spaceType) {
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space',
+      windowsVirtualKeyCode: 32, text: ' ', unmodifiedText: ' ' });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+  }
+  check('Space 也只选中推荐玩法且不自动入房', spaceType && await waitUntil(() => cdp.eval(
+    "gameState === 'LOBBY' && !roomId && selectedGameType === " + JSON.stringify(spaceType)), 'Space 选择推荐玩法'));
   check('首张推荐卡对应正在等待的玩法', await cdp.eval(
     "document.querySelector('#recommendation-strip .recommendation-card').dataset.recommend")
     === cleanType);
@@ -333,8 +372,8 @@ try {
   await sleep(200);
   await cdp.eval(
     "document.querySelector('#recommendation-strip .recommendation-card [data-recommend-play]').click();");
-  check('点击立即匹配选中推荐玩法并进入等待房', await waitUntil(() => cdp.eval(
-    "gameState === 'WAITING' && roomId && selectedGameType === " + JSON.stringify(cleanType)
+  check('点击立即匹配选中推荐玩法并进入匹配房', await waitUntil(() => cdp.eval(
+    "['WAITING','PLAYING'].includes(gameState) && roomId && selectedGameType === " + JSON.stringify(cleanType)
       + " && lastMatchGameType === " + JSON.stringify(cleanType)), '推荐匹配等待房'));
   check('页面无脚本异常', await cdp.eval("(window.__errors||[]).length===0"),
     JSON.stringify(await cdp.eval("window.__errors||[]")));

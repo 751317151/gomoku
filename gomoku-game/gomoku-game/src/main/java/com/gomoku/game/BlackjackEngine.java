@@ -35,6 +35,7 @@ public class BlackjackEngine implements GameEngine {
     private final boolean[] stood = new boolean[MAX_PLAYERS + 1];
     private final boolean[] busted = new boolean[MAX_PLAYERS + 1];
     private final boolean[] natural = new boolean[MAX_PLAYERS + 1];
+    private final boolean[] left = new boolean[MAX_PLAYERS + 1];
     private final String[] names = new String[MAX_PLAYERS + 1];
     private final List<int[]> history = new ArrayList<>();
     private final List<int[]> lastEffects = new ArrayList<>();
@@ -89,6 +90,7 @@ public class BlackjackEngine implements GameEngine {
             stood[i] = false;
             busted[i] = false;
             natural[i] = false;
+            left[i] = false;
         }
         for (int side = 1; side <= playerCount; side++) {
             hands[side].add(drawCard());
@@ -127,6 +129,9 @@ public class BlackjackEngine implements GameEngine {
 
     @Override public boolean autoEndsTurn() { return false; }
     @Override public boolean simultaneousTurn() { return false; }
+    @Override public boolean isActive(int side) {
+        return side >= 1 && side <= playerCount && !busted[side] && !left[side];
+    }
 
     @Override
     public boolean isAwaitingAction(int side) {
@@ -201,28 +206,37 @@ public class BlackjackEngine implements GameEngine {
         int dealerTotal = total(dealer);
         log.add("庄家最终 " + dealerTotal + " 点" + (dealerTotal > 21 ? "，爆牌" : ""));
         for (int side = 1; side <= playerCount; side++) {
-            log.add(nameOf(side) + "：" + total(hands[side]) + " 点 · " + resultLabel(side, dealerTotal));
+            log.add(nameOf(side) + "：" + total(hands[side]) + " 点 · " + resultLabel(side));
         }
     }
 
-    private String resultLabel(int side, int dealerTotal) {
-        if (busted[side]) return "负";
-        if (dealerTotal > 21) return natural[side] ? "黑杰克胜" : "胜";
-        int mine = total(hands[side]);
-        if (mine > dealerTotal) return natural[side] ? "黑杰克胜" : "胜";
-        if (mine == dealerTotal) return natural[side] && !isNaturalDealer() ? "黑杰克胜" : "平";
-        return "负";
+    private String resultLabel(int side) {
+        int result = resultFor(side);
+        return result < 0 ? (left[side] ? "离场判负" : "负")
+                : result == 0 ? "平" : natural[side] ? "黑杰克胜" : "胜";
+    }
+
+    /** 每席独立对庄家结算；天然黑杰克优先于补牌得到的 21 点。 */
+    private int resultFor(int side) {
+        if (left[side] || busted[side]) return -1;
+        if (natural[side]) return isNaturalDealer() ? 0 : 1;
+        if (isNaturalDealer()) return -1;
+        int house = total(dealer);
+        return house > 21 ? 1 : Integer.compare(total(hands[side]), house);
     }
 
     private boolean isNaturalDealer() { return dealer.size() == 2 && total(dealer) == 21; }
 
     @Override
     public boolean forfeit(int side) {
-        if (side < 1 || side > playerCount || stood[side] || over) return false;
-        busted[side] = true;
+        if (!isActive(side) || over) return false;
+        left[side] = true;
         stood[side] = true;
         log.add(nameOf(side) + " 离场");
-        history.add(new int[]{side, -1, 0, 0, 0});
+        int[] effect = new int[]{side, -1, 0, 0, total(hands[side])};
+        lastEffects.clear();
+        lastEffects.add(effect.clone());
+        history.add(effect);
         moveSeq++;
         advance();
         return true;
@@ -240,14 +254,9 @@ public class BlackjackEngine implements GameEngine {
     @Override
     public List<Integer> getWinningSides() {
         if (!over) return Collections.emptyList();
-        int dealerTotal = total(dealer);
         List<Integer> wins = new ArrayList<>();
         for (int side = 1; side <= playerCount; side++) {
-            int mine = total(hands[side]);
-            if (busted[side]) continue;
-            if (dealerTotal > 21) { wins.add(side); continue; }
-            if (mine > dealerTotal) wins.add(side);
-            else if (mine == dealerTotal && natural[side] && !isNaturalDealer()) wins.add(side);
+            if (resultFor(side) > 0) wins.add(side);
         }
         return wins;
     }
@@ -255,12 +264,9 @@ public class BlackjackEngine implements GameEngine {
     @Override
     public List<Integer> getDrawingSides() {
         if (!over) return Collections.emptyList();
-        int dealerTotal = total(dealer);
         List<Integer> pushes = new ArrayList<>();
         for (int side = 1; side <= playerCount; side++) {
-            if (busted[side]) continue;
-            int mine = total(hands[side]);
-            if (mine == dealerTotal && !(natural[side] && !isNaturalDealer())) pushes.add(side);
+            if (resultFor(side) == 0) pushes.add(side);
         }
         return pushes;
     }
@@ -275,8 +281,13 @@ public class BlackjackEngine implements GameEngine {
         return sb.toString();
     }
 
-    @Override public List<int[]> getMoveHistory() { return new ArrayList<>(history); }
-    @Override public List<int[]> getLastMoveEffects() { return new ArrayList<>(lastEffects); }
+    private static List<int[]> copyMoves(List<int[]> source) {
+        List<int[]> copy = new ArrayList<>(source.size());
+        for (int[] move : source) copy.add(move.clone());
+        return copy;
+    }
+    @Override public List<int[]> getMoveHistory() { return copyMoves(history); }
+    @Override public List<int[]> getLastMoveEffects() { return copyMoves(lastEffects); }
     @Override public int getMoveCount() { return history.size(); }
     @Override public int getMoveSeq() { return moveSeq; }
     @Override public int getStepTimeSeconds() { return STEP_TIME_SECONDS; }
@@ -285,6 +296,7 @@ public class BlackjackEngine implements GameEngine {
     public int getTotal(int side) { return side >= 1 && side <= MAX_PLAYERS ? total(hands[side]) : 0; }
     public boolean isBusted(int side) { return side >= 1 && side <= MAX_PLAYERS && busted[side]; }
     public int getDealerTotal() { return total(dealer); }
+    public boolean isSoft(int side) { return side >= 1 && side <= playerCount && isSoft(hands[side]); }
 
     /** 只暴露庄家的明牌点数；未终局时 AI 和玩家都不能看到暗牌。 */
     public int getDealerVisibleTotal() { return dealer.isEmpty() ? 0 : total(Collections.singletonList(dealer.get(0))); }
@@ -295,7 +307,11 @@ public class BlackjackEngine implements GameEngine {
         view.put("kind", "BLACKJACK");
         view.put("turn", currentTurn);
         view.put("over", over);
+        view.put("canHit", isAwaitingAction(viewerSide));
+        view.put("canStand", isAwaitingAction(viewerSide));
         view.put("dealerTotal", over ? total(dealer) : null);
+        view.put("dealerBlackjack", over && isNaturalDealer());
+        view.put("dealerSoft", over ? isSoft(dealer) : null);
         view.put("dealerVisibleTotal", getDealerVisibleTotal());
         List<Map<String, Object>> dealerCards = new ArrayList<>();
         for (int i = 0; i < dealer.size(); i++) {
@@ -310,6 +326,10 @@ public class BlackjackEngine implements GameEngine {
             p.put("side", side);
             p.put("name", nameOf(side));
             p.put("total", total(hands[side]));
+            p.put("soft", isSoft(side));
+            p.put("lowTotal", total(hands[side]) - (isSoft(side) ? 10 : 0));
+            p.put("left", left[side]);
+            p.put("active", isActive(side));
             p.put("stood", stood[side]);
             p.put("busted", busted[side]);
             p.put("blackjack", natural[side]);
@@ -317,12 +337,7 @@ public class BlackjackEngine implements GameEngine {
             for (int card : hands[side]) cards.add(cardView(card, false));
             p.put("cards", cards);
             if (over) {
-                int dealerTotal = total(dealer);
-                int result = busted[side] ? -1
-                        : (dealerTotal > 21 || total(hands[side]) > dealerTotal
-                        || (total(hands[side]) == dealerTotal && natural[side] && !isNaturalDealer())) ? 1
-                        : total(hands[side]) == dealerTotal ? 0 : -1;
-                p.put("result", result); // 1=胜 0=平 -1=负
+                p.put("result", resultFor(side)); // 1=胜 0=平 -1=负
             }
             players.add(p);
         }
@@ -373,6 +388,17 @@ public class BlackjackEngine implements GameEngine {
         }
         while (total > 21 && aces > 0) { total -= 10; aces--; }
         return total;
+    }
+
+    static boolean isSoft(List<Integer> cards) {
+        int low = 0;
+        boolean ace = false;
+        for (int card : cards) {
+            int rank = rankOf(card);
+            if (rank == 1) ace = true;
+            low += Math.min(rank, 10);
+        }
+        return ace && low + 10 <= 21;
     }
 
     private String nameOf(int side) {

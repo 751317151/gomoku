@@ -1,0 +1,173 @@
+/* Lobby rankings. Gameplay selection remains independent of this view. */
+let leaderboardMode = 'elo';
+let leaderboardRequestId = 0;
+let leaderboardAbort = null;
+let leaderboardPendingKey = '';
+let leaderboardRenderedKey = '';
+const LEADERBOARD_MODES = { elo: 'ELO 总榜', weekly: '本周活跃', season: '赛季段位' };
+
+function buildLbTabs() {
+  const select = document.getElementById('lb-game-select');
+  if (!select) return;
+  if (!select.options.length) {
+    Object.entries(GameModules).forEach(([type, module]) => {
+      const option = document.createElement('option'); option.value = type; option.textContent = module.name;
+      select.appendChild(option);
+    });
+    select.addEventListener('change', () => selectLeaderboardGame(select.value));
+    document.querySelectorAll('[data-lb-mode]').forEach(button => {
+      button.addEventListener('click', () => setLeaderboardMode(button.dataset.lbMode));
+    });
+    document.getElementById('lb-refresh').onclick = () => loadLeaderboard(true);
+    document.getElementById('lb-retry').onclick = () => loadLeaderboard(true);
+  }
+  select.value = selectedLbType;
+  const gameName = GameModules[selectedLbType].name;
+  document.getElementById('lb-filter-hint').textContent = leaderboardMode === 'elo'
+    ? '同时筛选我的战绩与最近对局。' : '此榜汇总全部玩法；下方战绩仍按所选玩法显示。';
+  document.getElementById('lb-context').textContent = leaderboardMode === 'elo'
+    ? gameName + ' · 双人计分局 ELO，最多 20 人'
+    : leaderboardMode === 'weekly' ? '全部玩法 · 近 7 天真人对局' : '全部玩法 · 本月真人对局 · 胜 3 分 / 平 1 分';
+  document.getElementById('lb-game-label').textContent = leaderboardMode === 'elo' ? '榜单玩法' : '战绩玩法';
+  document.getElementById('my-stats-title').textContent = '我的战绩 · ' + gameName;
+  document.getElementById('recent-games-title').textContent = '最近对局 · ' + gameName;
+  document.querySelectorAll('[data-lb-mode]').forEach(button => {
+    const selected = button.dataset.lbMode === leaderboardMode;
+    button.classList.toggle('selected', selected); button.setAttribute('aria-pressed', String(selected));
+  });
+  document.getElementById('season-banner').hidden = leaderboardMode !== 'season';
+}
+
+function selectLeaderboardGame(type) {
+  if (!Object.prototype.hasOwnProperty.call(GameModules, type) || selectedLbType === type) return;
+  selectedLbType = type;
+  syncRecordDeckFilter(); buildLbTabs(); loadLeaderboard(); loadMyStats(); loadRecentGames();
+}
+
+function setLeaderboardMode(mode) {
+  if (!Object.prototype.hasOwnProperty.call(LEADERBOARD_MODES, mode) || leaderboardMode === mode) return;
+  leaderboardMode = mode; buildLbTabs(); loadLeaderboard();
+}
+
+// Retain the existing programmatic cycling contract for older callers.
+function toggleLeaderboardMode() {
+  const modes = Object.keys(LEADERBOARD_MODES);
+  setLeaderboardMode(modes[(modes.indexOf(leaderboardMode) + 1) % modes.length]);
+}
+
+function leaderboardElement(tag, className, text) {
+  const element = document.createElement(tag); element.className = className;
+  if (text !== undefined) element.textContent = text;
+  return element;
+}
+
+function renderLeaderboardRows(rows, mode) {
+  const container = document.getElementById('leaderboard-list'); container.replaceChildren();
+  if (!rows.length) {
+    const message = mode === 'elo' ? '这个玩法暂无计分战绩。ELO 仅统计双人计分局；也可查看全部玩法的活跃榜或赛季榜。'
+      : mode === 'weekly' ? '本周暂无真人活跃数据。' : '本赛季暂无真人战绩，来抢第一！';
+    container.appendChild(leaderboardElement('p', 'lb-message', message)); return;
+  }
+  const list = leaderboardElement('ol', 'lb-list');
+  rows.forEach((item, index) => {
+    const row = leaderboardElement('li', 'lb-row');
+    row.appendChild(leaderboardElement('span', 'lb-rank', String(index + 1)));
+    const name = typeof item.name === 'string' && item.name ? item.name : '游客';
+    const hasProfile = typeof item.code === 'string' && /^[A-HJ-NP-Z2-9]{8}$/i.test(item.code);
+    const player = leaderboardElement(hasProfile ? 'button' : 'span', 'lb-name' + (hasProfile ? ' lb-name-btn' : ''), name);
+    if (hasProfile) { player.type = 'button'; player.title = '查看玩家名片'; player.onclick = () => openPlayerProfile(item.code); }
+    if (mode === 'season') player.appendChild(leaderboardElement('span', 'lb-tier', typeof item.tier === 'string' ? item.tier : ''));
+    row.appendChild(player);
+    row.appendChild(leaderboardElement('span', 'lb-elo', mode === 'elo' ? String(item.elo)
+      : mode === 'weekly' ? item.wins + '胜 / ' + item.games + '局' : item.points + ' 分'));
+    list.appendChild(row);
+  });
+  container.appendChild(list);
+}
+
+function validateLeaderboardRows(rows, mode) {
+  if (!Array.isArray(rows)) throw new Error('invalid leaderboard');
+  const fields = mode === 'elo' ? ['elo'] : mode === 'weekly' ? ['wins', 'games'] : ['points'];
+  if (!rows.every(item => item && typeof item === 'object' && !Array.isArray(item)
+      && fields.every(field => Number.isFinite(item[field])))) throw new Error('invalid leaderboard row');
+  return rows;
+}
+
+function renderSeasonBanner(season) {
+  const banner = document.getElementById('season-banner'); banner.replaceChildren();
+  const me = season.me || {}, numeric = value => Number.isFinite(value) ? value : 0;
+  banner.appendChild(leaderboardElement('div', 'season-name', typeof season.label === 'string' ? season.label : '本月赛季'));
+  banner.appendChild(leaderboardElement('div', 'season-sub', '剩余 ' + numeric(season.daysLeft) + ' 天 · 我：'
+    + (typeof me.tier === 'string' ? me.tier : '青铜') + ' ' + numeric(me.points) + ' 分'));
+  const bar = leaderboardElement('div', 'season-bar'), fill = leaderboardElement('div', 'season-bar-fill');
+  fill.style.width = Math.max(0, Math.min(100, numeric(me.tierProgress))) + '%'; bar.appendChild(fill); banner.appendChild(bar);
+  const titles = leaderboardElement('div', 'season-titles'); titles.id = 'season-titles'; banner.appendChild(titles);
+}
+
+async function loadLeaderboard(force = false) {
+  const container = document.getElementById('leaderboard-list'); if (!container) return;
+  const mode = leaderboardMode, type = selectedLbType, token = guestToken;
+  const key = JSON.stringify([mode, mode === 'elo' ? type : '', token]);
+  if (!force && leaderboardPendingKey === key) return;
+  const request = ++leaderboardRequestId;
+  if (leaderboardAbort) leaderboardAbort.abort();
+  const controller = new AbortController(); leaderboardAbort = controller; leaderboardPendingKey = key;
+  const current = () => request === leaderboardRequestId && token === guestToken && mode === leaderboardMode
+    && (mode !== 'elo' || type === selectedLbType);
+  const status = document.getElementById('lb-status'), retry = document.getElementById('lb-retry');
+  const refresh = document.getElementById('lb-refresh'), banner = document.getElementById('season-banner');
+  container.setAttribute('aria-busy', 'true'); refresh.disabled = true; retry.hidden = true;
+  status.textContent = leaderboardRenderedKey === key ? '正在刷新榜单…' : '正在加载榜单…';
+  if (leaderboardRenderedKey !== key) {
+    container.replaceChildren(leaderboardElement('p', 'lb-message', '正在获取' + LEADERBOARD_MODES[mode] + '…'));
+    leaderboardRenderedKey = '';
+    banner.replaceChildren();
+  }
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, 12000);
+  const headers = mode === 'season' && token ? { Authorization: 'Bearer ' + token } : {};
+  const json = async url => {
+    const response = await fetch(url, { headers, signal: controller.signal });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    return response.json();
+  };
+  try {
+    const data = await json(mode === 'elo' ? '/api/leaderboard?gameType=' + encodeURIComponent(type)
+      : mode === 'weekly' ? '/api/leaderboard/weekly?limit=10' : '/api/season?limit=10');
+    const rows = validateLeaderboardRows(mode === 'season' ? data?.leaderboard : data, mode);
+    if (!current()) return;
+    renderLeaderboardRows(rows, mode); if (mode === 'season') renderSeasonBanner(data);
+    leaderboardRenderedKey = key; status.textContent = rows.length ? '已更新 · ' + rows.length + ' 位玩家' : '已更新 · 暂无数据';
+    // Titles are optional enrichment. They share the request generation and abort signal,
+    // so a late response cannot write into another season/account's banner.
+    if (mode === 'season' && token) {
+      try {
+        const history = await json('/api/season/history?limit=6');
+        if (!current()) return;
+        const box = document.getElementById('season-titles');
+        if (!box || !Array.isArray(history.history)) return;
+        box.replaceChildren();
+        if (!history.history.length) box.appendChild(leaderboardElement('span', 'season-title-empty', '赢下赛季，解锁专属称号'));
+        else {
+          box.appendChild(leaderboardElement('span', 'season-title-label', '赛季称号'));
+          history.history.slice(0, 6).forEach(item => {
+            if (item && typeof item.tier === 'string' && typeof item.seasonId === 'string')
+              box.appendChild(leaderboardElement('span', 'season-title-chip', item.tier + ' · ' + item.seasonId));
+          });
+        }
+      } catch (_) { if (current()) document.getElementById('season-titles')?.replaceChildren(leaderboardElement('span', 'season-title-empty', '称号暂不可用，下次刷新时重试')); }
+    }
+  } catch (_) {
+    if (!current()) return;
+    const previous = leaderboardRenderedKey === key;
+    status.textContent = (timedOut ? '加载超时' : '加载失败') + (previous ? '，当前为上次成功数据。' : '，请重试。');
+    if (!previous) container.replaceChildren(leaderboardElement('p', 'lb-message', '暂时无法获取榜单。'));
+    retry.hidden = false;
+  } finally {
+    clearTimeout(timer);
+    if (request === leaderboardRequestId) {
+      leaderboardPendingKey = ''; leaderboardAbort = null;
+      container.setAttribute('aria-busy', 'false'); refresh.disabled = false;
+    }
+  }
+}

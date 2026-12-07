@@ -21,6 +21,7 @@ class DuelControllerTest {
     private DuelService duels;
     private FriendService friends;
     private RoomManager rooms;
+    private ProductAnalyticsService analytics;
     private MockMvc mvc;
 
     @BeforeEach
@@ -28,6 +29,7 @@ class DuelControllerTest {
         duels = new DuelService();
         friends = mock(FriendService.class);
         rooms = mock(RoomManager.class);
+        analytics = mock(ProductAnalyticsService.class);
         GuestIdentityService guests = mock(GuestIdentityService.class);
         when(guests.resolve("token-a")).thenReturn("a");
         when(guests.resolve("token-b")).thenReturn("b");
@@ -36,7 +38,7 @@ class DuelControllerTest {
         when(rooms.getIdentityPresence(anyString())).thenAnswer(call -> Map.of("name", "玩家" + call.getArgument(0)));
         mvc = MockMvcBuilders.standaloneSetup(new DuelController(duels, friends, rooms,
                 mock(AccountService.class), mock(GameRecordService.class), guests,
-                mock(ModerationService.class))).build();
+                mock(ModerationService.class), analytics)).build();
     }
 
     private DuelService.Duel invitation() {
@@ -55,6 +57,7 @@ class DuelControllerTest {
         mvc.perform(delete("/api/duels/id")).andExpect(status().isUnauthorized());
         assertEquals(0, duels.pendingCount());
         verifyNoInteractions(rooms);
+        verifyNoInteractions(analytics);
     }
 
     @Test
@@ -72,6 +75,8 @@ class DuelControllerTest {
         verify(rooms).validateDuelPlayers(eq("a"), eq("b"), any());
         verify(rooms, never()).startDuelGame(any(), any(), any(), any());
         verify(rooms).sendToIdentity(eq("b"), any(GameMessage.class));
+        verify(analytics).recordDuelInvite();
+        verifyNoMoreInteractions(analytics);
     }
 
     @Test
@@ -83,6 +88,7 @@ class DuelControllerTest {
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID"));
         }
         assertEquals(0, duels.pendingCount());
+        verifyNoInteractions(analytics);
     }
 
     @Test
@@ -103,6 +109,7 @@ class DuelControllerTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"target\":\"b\",\"gameType\":\"GOMOKU\"}"))
                 .andExpect(status().isForbidden());
         assertEquals(0, duels.pendingCount());
+        verifyNoInteractions(analytics);
     }
 
     @Test
@@ -118,6 +125,7 @@ class DuelControllerTest {
                 .andExpect(status().isForbidden());
         assertEquals(1, duels.pendingCount());
         verify(rooms, never()).startDuelGame(any(), any(), any(), any());
+        verifyNoInteractions(analytics);
     }
 
     @Test
@@ -132,11 +140,14 @@ class DuelControllerTest {
         mvc.perform(post("/api/duels/" + invite.id + "/accept").header("Authorization", "Bearer token-b"))
                 .andExpect(status().isConflict());
         assertEquals(1, duels.pendingCount());
+        verifyNoInteractions(analytics);
         mvc.perform(post("/api/duels/" + invite.id + "/accept").header("Authorization", "Bearer token-b"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.roomId").value("ROOM-ABCDEF"));
         mvc.perform(post("/api/duels/" + invite.id + "/accept").header("Authorization", "Bearer token-b"))
                 .andExpect(status().isNotFound());
         assertEquals(0, duels.pendingCount());
+        verify(analytics).recordDuelStart();
+        verifyNoMoreInteractions(analytics);
     }
 
     @Test
@@ -146,6 +157,7 @@ class DuelControllerTest {
         mvc.perform(post("/api/duels/" + invite.id + "/accept").header("Authorization", "Bearer token-b"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.message").value("好友关系已解除，不能接受这条约战"));
         verify(rooms, never()).startDuelGame(any(), any(), any(), any());
+        verifyNoInteractions(analytics);
     }
 
     @Test
@@ -161,6 +173,7 @@ class DuelControllerTest {
         assertEquals(0, duels.pendingCount());
         verify(rooms, times(2)).sendToIdentity(eq("a"), any(GameMessage.class));
         verify(rooms, times(2)).sendToIdentity(eq("b"), any(GameMessage.class));
+        verifyNoInteractions(analytics);
     }
 
     @Test
@@ -175,5 +188,21 @@ class DuelControllerTest {
                 .andExpect(status().isOk());
         assertEquals(0, duels.pendingCount());
         verify(rooms).sendToIdentity(eq("c"), any(GameMessage.class));
+        verify(analytics).recordDuelStart();
+        verifyNoMoreInteractions(analytics);
+    }
+
+    @Test
+    void duplicateAndRateLimitedInvitesDoNotIncreaseSocialCounters() throws Exception {
+        invitation();
+        mvc.perform(post("/api/duels").header("Authorization", "Bearer token-a")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"target\":\"b\",\"gameType\":\"GOMOKU\"}"))
+                .andExpect(status().isConflict());
+        duels.invite("a", "d", "GOMOKU");
+        duels.invite("a", "e", "GOMOKU");
+        mvc.perform(post("/api/duels").header("Authorization", "Bearer token-a")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"target\":\"c\",\"gameType\":\"GOMOKU\"}"))
+                .andExpect(status().isTooManyRequests());
+        verifyNoInteractions(analytics);
     }
 }

@@ -6,9 +6,7 @@ let soundEnabled = readPreference('gomoku_sound', 'on') === 'on';
 let guestToken = readPreference('gomoku_guest');
 let authMode = 'guest';
 let accountInfo = null;
-let restoreAccountDone = false;
-/** 用户是否已经主动选过登录/注册页签；恢复登录态不得覆盖用户的选择。 */
-let authTabTouched = false;
+
 let targetPlayers = 2;
 function toggleSound() {
   soundEnabled = !soundEnabled; savePreference('gomoku_sound', soundEnabled ? 'on' : 'off');
@@ -72,6 +70,8 @@ let moveCount = 0;
 let moveSeq = 0; // 落子序列号（防重复）
 let actionVersion = null; // 服务端下发的当前对局/轮次或局面版本
 let selectedGameType = 'GOMOKU';  // 大厅选中的游戏类型
+let onboardingGameType = 'GOMOKU'; // 首次进入大厅时的入门玩法选择
+let onboardingReturnFocus = null; // 关闭新手引导后恢复焦点
 let currentGameType = 'GOMOKU';   // 当前所在房间的游戏类型
 let selectedFrom = null;          // 象棋选中的起点 {row, col}
 /** 随机开局玩法的复盘初始盘面（暗棋等）；null 时使用模块自带 initialBoard() */
@@ -85,19 +85,27 @@ let cardAttackFrom = null;        // 卡牌：选中待攻击的己方随从下�
 let nimSelectedPile = null;      // 取石子：选中待取子的堆号
 // 卡牌：已点选、但还需要指定目标的法术牌下标（null = 未处于选目标状态）
 let cardPendingTarget = null;
+// 炸弹猫：已点选、但还需要指定偷牌目标的手牌下标与局面版本
+let bombCatChoice = null;
 let board = [];                   // 当前棋盘（尺寸由 GameModule 决定）
 let lastMove = null;
 let winLine = null; // 获胜连线坐标 [[row,col],...]
 let players = {};
+// 房间座位连接快照只来自服务端；重连期限不改变行动计时或胜负。
+let connectionState = null;
+let connectionStateReceivedAt = 0;
+let connectionPresenceTimer = null;
 /** 最近一次房间数据里的再来一局状态（结算页展示准备名单与倒计时） */
 let rematchState = null;
 let rematchTimer = null;
+/** 赛后社交卡：按当前局代次隔离异步名片请求，避免旧局关系串到下一局。 */
+let postgameSocialVersion = 0;
+let postgameSocialOpponents = [];
+let postgameSocialProfiles = {};
+const postgameSocialBusy = new Set();
 let myWins = 0, myLosses = 0;
 // 匹配体验：等待计时、同玩法等待提示与大厅玩法卡的人气标识
 let latestMatchOverview = null;
-let matchWaitStartedAt = 0;
-let matchWaitTimer = null;
-let matchTimeoutTimer = null;
 let matchRoomIsPublic = false;
 /** 最近一次公开匹配用的玩法：结算页「匹配下一局」沿用，避免回到大厅重选。 */
 let lastMatchGameType = null;
@@ -140,8 +148,12 @@ window.addEventListener('pagehide', backupSessionForRecovery);
 window.addEventListener('beforeunload', backupSessionForRecovery);
 /** 邀请链接里的房号，登录成功后自动加入 */
 let pendingJoinCode = '';
+let pendingInviteContext = null;
+let inviteJoinPending = false;
 let heartbeatTimer = null;
+let reconnectTimer = null;
 let reconnectAttempts = 0;
+
 const MAX_RECONNECT = 8;
 const HEARTBEAT_INTERVAL = 30000;
 
@@ -185,10 +197,17 @@ function htmlPanelIds() {
 }
 
 function initGameModule(type) {
+  resetHighCardChoice();
+  resetBlackjackAction();
+  bombCatChoice = null;
   actionVersion = null;
   replayInitialBoard = null;
   currentGameType = GameModules[type] ? type : 'GOMOKU';
+  canvas.parentElement.classList.toggle('has-blackjack', currentGameType === 'BLACKJACK');
   const m = mod();
+  // 静态玩法说明随模块初始化刷新，终局重连不依赖回合状态更新。
+  const footer = document.getElementById('board-footer');
+  if (footer) footer.textContent = m.footer;
   const isHtml = !!m.html;
   targetPlayers = m.defaultPlayers || 2;
 
@@ -223,221 +242,7 @@ function initGameModule(type) {
   timerData = { stepTime: m.stepTime, blackTotal: m.totalTime, whiteTotal: m.totalTime };
 }
 
-// ============================================================
-// 二进制协议引擎
-// ============================================================
-const PROTOCOL_MAGIC = 0xCAFE;
-const PROTOCOL_VERSION = 0x01;
 let useBinary = false; // 是否使用二进制协议（默认 JSON）
-
-// 类型码映射（与服务端 GameProtocol 对齐）
-const BIN_TYPE = {
-  GET_ROOMS: 1, JOIN: 2, SPECTATE: 3, ADD_AI: 4, MOVE: 5,
-  CHAT: 6, RESTART: 7, LEAVE: 8, RECONNECT: 9, SURRENDER: 10,
-  PASS: 12, END_TURN: 13, CANCEL_RESTART: 14, PING: 11,
-  ROOM_LIST: 50, ROOM_INFO: 51, GAME_START: 52, GAME_SYNC: 53,
-  GAME_MOVE: 54, GAME_OVER: 55, GAME_CHAT: 56, WAITING: 57,
-  RESTART_REQUEST: 58, TIMER_SYNC: 59, ERROR: 60, PLAYER_STATUS: 61
-};
-// 多字节可选起点扩展：服务端旧解析器按字节数判断，带此值才读取 fromRow/fromCol。
-const BIN_MOVE_FROM = 0x80;
-const BIN_TYPE_NAME = {};
-Object.keys(BIN_TYPE).forEach(k => BIN_TYPE_NAME[BIN_TYPE[k]] = k);
-
-function encodeBinary(msg) {
-  const typeCode = BIN_TYPE[msg.type];
-  if (typeCode === undefined) return null;
-
-  const parts = [];
-  // Header: magic(2) + version(1) + type(1)
-  const header = new ArrayBuffer(4);
-  const dv = new DataView(header);
-  dv.setUint16(0, PROTOCOL_MAGIC);
-  dv.setUint8(2, PROTOCOL_VERSION);
-  dv.setUint8(3, typeCode);
-  parts.push(new Uint8Array(header));
-
-  // Payload by type
-  switch (typeCode) {
-    case BIN_TYPE.PING:
-    case BIN_TYPE.GET_ROOMS:
-    case BIN_TYPE.LEAVE:
-    case BIN_TYPE.PASS:
-    case BIN_TYPE.RESTART:
-    case BIN_TYPE.CANCEL_RESTART:
-    case BIN_TYPE.SURRENDER:
-      break; // no payload
-    case BIN_TYPE.JOIN:
-      parts.push(encodeStr(msg.playerName || ''));
-      parts.push(encodeNullableStr(msg.roomId));
-      parts.push(encodeNullableStr(msg.gameType));
-      parts.push(encodeNullableStr(msg.deck));
-      parts.push(encodeNullableStr(msg.deckCards));
-      parts.push(new Uint8Array([msg.createRoom ? 1 : 0, msg.playerCount || 0]));
-      parts.push(encodeNullableStr(msg.entryMode));
-      break;
-    case BIN_TYPE.SPECTATE:
-      parts.push(encodeStr(msg.playerName || ''));
-      parts.push(encodeStr(msg.roomId || ''));
-      break;
-    case BIN_TYPE.ADD_AI:
-      parts.push(encodeNullableStr(msg.data));
-      parts.push(encodeNullableStr(msg.deck));
-      break;
-    case BIN_TYPE.MOVE:
-      const from = Number.isInteger(msg.fromRow) && msg.fromRow >= 0
-        && Number.isInteger(msg.fromCol) && msg.fromCol >= 0;
-      parts.push(new Uint8Array([msg.row, msg.col, ...(from ? [BIN_MOVE_FROM, msg.fromRow, msg.fromCol] : [])]));
-      const seqBuf = new ArrayBuffer(4);
-      new DataView(seqBuf).setInt32(0, msg.moveSeq || 0);
-      parts.push(new Uint8Array(seqBuf));
-      break;
-    case BIN_TYPE.CHAT:
-      parts.push(encodeStr(msg.message || ''));
-      break;
-    case BIN_TYPE.RECONNECT:
-      parts.push(encodeStr(msg.sessionId || ''));
-      break;
-  }
-
-  // 合并
-  let totalLen = 0;
-  for (const p of parts) totalLen += p.length;
-  const result = new Uint8Array(totalLen);
-  let offset = 0;
-  for (const p of parts) { result.set(p, offset); offset += p.length; }
-  return result.buffer;
-}
-
-function encodeStr(str) {
-  const encoder = new TextEncoder();
-  const bytes = encoder.encode(str);
-  const lenBuf = new ArrayBuffer(2);
-  new DataView(lenBuf).setUint16(0, bytes.length);
-  const result = new Uint8Array(2 + bytes.length);
-  result.set(new Uint8Array(lenBuf), 0);
-  result.set(bytes, 2);
-  return result;
-}
-
-function encodeNullableStr(str) {
-  if (str === null || str === undefined) return new Uint8Array([0]);
-  const encoder = new TextEncoder();
-  const bytes = encoder.encode(str);
-  const lenBuf = new ArrayBuffer(2);
-  new DataView(lenBuf).setUint16(0, bytes.length);
-  const result = new Uint8Array(1 + 2 + bytes.length);
-  result[0] = 1;
-  result.set(new Uint8Array(lenBuf), 1);
-  result.set(bytes, 3);
-  return result;
-}
-
-function decodeBinary(arrayBuffer) {
-  const data = new DataView(arrayBuffer);
-  if (data.byteLength < 4) return null;
-  const magic = data.getUint16(0);
-  if (magic !== PROTOCOL_MAGIC) return null;
-  const version = data.getUint8(2);
-  const typeCode = data.getUint8(3);
-  const typeName = BIN_TYPE_NAME[typeCode];
-  if (!typeName) return null;
-
-  const msg = { type: typeName };
-  let offset = 4;
-
-  function readStr() {
-    if (offset + 2 > data.byteLength) return '';
-    const len = data.getUint16(offset); offset += 2;
-    if (offset + len > data.byteLength) return '';
-    const bytes = new Uint8Array(arrayBuffer, offset, len);
-    offset += len;
-    return new TextDecoder().decode(bytes);
-  }
-  function readNullableStr() {
-    if (offset + 1 > data.byteLength) return null;
-    const flag = data.getUint8(offset); offset += 1;
-    if (flag === 0) return null;
-    return readStr();
-  }
-
-  switch (typeCode) {
-    case BIN_TYPE.WAITING:
-      msg.roomId = readNullableStr();
-      msg.playerId = readNullableStr();
-      msg.sessionId = readNullableStr();
-      msg.message = readNullableStr();
-      break;
-    case BIN_TYPE.GAME_START:
-      msg.roomId = readNullableStr();
-      msg.playerId = readNullableStr();
-      msg.stone = offset < data.byteLength ? data.getUint8(offset++) : 0;
-      msg.gameType = readNullableStr();
-      msg.message = readNullableStr();
-      msg.data = readNullableStr();
-      if (offset < data.byteLength) msg.sessionId = readNullableStr();
-      break;
-    case BIN_TYPE.GAME_MOVE:
-      msg.roomId = readNullableStr();
-      msg.playerId = readNullableStr();
-      msg.playerName = readNullableStr();
-      msg.row = offset < data.byteLength ? data.getUint8(offset++) : 0;
-      msg.col = offset < data.byteLength ? data.getUint8(offset++) : 0;
-      msg.stone = offset < data.byteLength ? data.getUint8(offset++) : 0;
-      if (offset + 4 <= data.byteLength) { msg.moveSeq = data.getInt32(offset); offset += 4; }
-      msg.data = readNullableStr();
-      break;
-    case BIN_TYPE.GAME_OVER:
-      msg.roomId = readNullableStr();
-      msg.winner = readNullableStr();
-      msg.message = readNullableStr();
-      msg.data = readNullableStr();
-      break;
-    case BIN_TYPE.GAME_CHAT:
-      msg.roomId = readNullableStr();
-      msg.playerId = readNullableStr();
-      msg.playerName = readNullableStr();
-      msg.message = readNullableStr();
-      break;
-    case BIN_TYPE.GAME_SYNC:
-      msg.roomId = readNullableStr();
-      msg.playerId = readNullableStr();
-      msg.sessionId = readNullableStr();
-      msg.stone = offset < data.byteLength ? data.getUint8(offset++) : 0;
-      msg.gameType = readNullableStr();
-      msg.message = readNullableStr();
-      msg.data = readNullableStr();
-      break;
-    case BIN_TYPE.ROOM_INFO:
-    case BIN_TYPE.ROOM_LIST:
-      msg.roomId = readNullableStr();
-      msg.data = readNullableStr();
-      break;
-    case BIN_TYPE.RESTART_REQUEST:
-      msg.roomId = readNullableStr();
-      msg.playerName = readNullableStr();
-      msg.message = readNullableStr();
-      if (offset < data.byteLength) msg.playerId = readNullableStr();
-      if (offset < data.byteLength) msg.data = readNullableStr();
-      break;
-    case BIN_TYPE.TIMER_SYNC:
-      msg.roomId = readNullableStr();
-      msg.data = readNullableStr();
-      break;
-    case BIN_TYPE.PLAYER_STATUS:
-      msg.roomId = readNullableStr();
-      msg.playerId = readNullableStr();
-      msg.message = readNullableStr();
-      break;
-    case BIN_TYPE.ERROR:
-      msg.message = readNullableStr();
-      // 可选附加数据（如落子被拒时服务端回传的当前手数）
-      if (offset < data.byteLength) msg.data = readNullableStr();
-      break;
-  }
-  return msg;
-}
-
 // ============================================================
 // 棋盘画布（渲染分派到 GameModules）
 // ============================================================
@@ -1146,15 +951,18 @@ function renderBombCatPanel() {
   const hintEl = document.getElementById('bomb-cat-hint');
   const drawBtn = document.getElementById('bomb-cat-draw');
   const targetBtn = document.getElementById('bomb-cat-target');
+  const targetChoiceEl = document.getElementById('bomb-cat-target-choice');
   const peekEl = document.getElementById('bomb-cat-peek');
   const logEl = document.getElementById('bomb-cat-log');
   if (!turnEl || !playersEl || !handEl || !logEl) return;
   const v = rpgView;
   if (!v || !v.players) {
+    bombCatChoice = null;
     turnEl.textContent = '等待开局…';
     playersEl.innerHTML = '';
     handEl.innerHTML = '';
     logEl.innerHTML = '';
+    if (targetChoiceEl) { targetChoiceEl.hidden = true; targetChoiceEl.innerHTML = ''; }
     return;
   }
   const me = v.players.find(p => p.side === myStone);
@@ -1180,9 +988,15 @@ function renderBombCatPanel() {
     + '</div>'
   ).join('');
   const hand = (me && me.hand) || [];
+  const choiceVersion = roomId + ':' + actionVersion + ':' + moveSeq;
+  if (bombCatChoice && (!myTurn || bombCatChoice.version !== choiceVersion
+      || !hand.some(c => c.index === bombCatChoice.index && c.type === 'FAVOR' && c.playable))) {
+    bombCatChoice = null;
+  }
   handEl.innerHTML = hand.map(c => {
     const isDefuse = c.type === 'DEFUSE';
-    return '<button class="bomb-cat-card bomb-cat-' + c.type.toLowerCase() + '" data-bomb-index="' + c.index + '"'
+    return '<button type="button" class="bomb-cat-card bomb-cat-' + c.type.toLowerCase()
+      + (bombCatChoice?.index === c.index ? ' is-selected' : '') + '" data-bomb-index="' + c.index + '"'
       + (!c.playable || !myTurn || reinserting || v.over ? ' disabled' : '') + '>'
       + '<span>' + escHtml(bombCatGlyph(c.type)) + '</span><strong>' + escHtml(c.label) + '</strong>'
       + (isDefuse ? '<small>保护一次</small>' : '') + '</button>';
@@ -1210,7 +1024,39 @@ function renderBombCatPanel() {
     : myTurn ? '出牌后仍轮到你；抽牌才会结束回合'
     : '等待其他玩家行动';
   drawBtn.disabled = !myTurn || reinserting || v.over;
-  targetBtn.hidden = !myTurn || reinserting || noPlaysLeft || !hand.some(c => c.type === 'FAVOR' && c.playable);
+  targetBtn.hidden = !myTurn || reinserting || noPlaysLeft || !!bombCatChoice
+    || !hand.some(c => c.type === 'FAVOR' && c.playable);
+  if (targetChoiceEl) {
+    targetChoiceEl.hidden = !bombCatChoice;
+    targetChoiceEl.innerHTML = '';
+    if (bombCatChoice) {
+      const candidates = (v.players || []).filter(p => p.side !== myStone && p.active && p.handCount > 0);
+      targetChoiceEl.innerHTML = '<p>选择一位仍在场、且有手牌的玩家偷取一张牌</p><div class="bomb-cat-target-options">'
+        + candidates.map(p => '<button type="button" data-bomb-target="' + p.side + '">'
+          + p.side + ' 号 · ' + escHtml(p.name) + ' · ' + p.handCount + ' 张</button>').join('')
+        + '<button type="button" id="bomb-cat-cancel-target">取消</button></div>';
+      const cancel = () => {
+        const index = bombCatChoice?.index;
+        bombCatChoice = null;
+        renderBombCatPanel();
+        handEl.querySelector('[data-bomb-index="' + index + '"]')?.focus({ preventScroll: true });
+      };
+      targetChoiceEl.querySelector('#bomb-cat-cancel-target')?.addEventListener('click', cancel);
+      targetChoiceEl.onkeydown = event => {
+        if (event.key === 'Escape') { event.preventDefault(); cancel(); }
+      };
+      targetChoiceEl.querySelectorAll('[data-bomb-target]').forEach(button => button.addEventListener('click', () => {
+        if (!bombCatChoice || bombCatChoice.version !== roomId + ':' + actionVersion + ':' + moveSeq) {
+          bombCatChoice = null;
+          renderBombCatPanel();
+          return;
+        }
+        submitBombCatFavor(bombCatChoice.index, Number(button.dataset.bombTarget));
+      }));
+      targetChoiceEl.querySelector('button')?.focus({ preventScroll: true });
+      targetChoiceEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }
   logEl.innerHTML = (v.log || []).map(line => '<div>' + escHtml(line) + '</div>').join('');
   logEl.scrollTop = logEl.scrollHeight;
 }
@@ -1324,7 +1170,8 @@ function renderDoudizhuPanel() {
   });
   hintEl.textContent = v.over ? '本局已结束'
     : bidding ? '选择叫分；三家都不叫会重新发牌'
-    : myTurn ? (v.lastCombo ? '选择能压过场上牌型的牌' : '自由出牌：选择任意合法牌型')
+    : myTurn ? (v.hintPass === true && v.lastCombo ? '建议不出：可点击“过牌”，也可自行选择合法牌'
+      : v.lastCombo ? '选择能压过场上牌型的牌' : '自由出牌：选择任意合法牌型')
     : '等待其他玩家行动';
   if (playBtn) playBtn.disabled = !myTurn || bidding || doudizhuSelected.size === 0;
   if (passBtn) passBtn.disabled = !myTurn || bidding || !v.lastCombo;
@@ -1369,16 +1216,25 @@ function chooseBombCatTarget() {
     setStatusMsg('没有可偷牌的玩家', 'waiting');
     return;
   }
+  const index = me.hand.find(c => c.type === 'FAVOR' && c.playable).index;
   if (candidates.length === 1) {
-    const index = me.hand.find(c => c.type === 'FAVOR' && c.playable).index;
-    send({ type: 'MOVE', action: index, targetSide: 2, targetIndex: candidates[0].side, moveSeq });
+    submitBombCatFavor(index, candidates[0].side);
     return;
   }
-  const answer = window.prompt('选择要偷牌的座位：' + candidates.map(p => p.side + ' = ' + p.name).join(' / '), String(candidates[0].side));
-  const target = Number(answer);
-  if (!candidates.some(p => p.side === target)) return;
-  const index = me.hand.find(c => c.type === 'FAVOR' && c.playable).index;
+  bombCatChoice = { index, version: roomId + ':' + actionVersion + ':' + moveSeq };
+  renderBombCatPanel();
+}
+
+function submitBombCatFavor(index, target) {
+  const v = rpgView;
+  const me = v && v.players && v.players.find(p => p.side === myStone);
+  const candidate = v && (v.players || []).find(p => p.side === target && p.side !== myStone && p.active && p.handCount > 0);
+  const card = me && (me.hand || []).find(c => c.index === index && c.type === 'FAVOR' && c.playable);
+  if (currentGameType !== 'BOMB_CAT' || gameState !== 'PLAYING' || myId === 'SPECTATOR'
+      || !candidate || !card || Number(v.playsLeft || 0) <= 0) return;
+  bombCatChoice = null;
   send({ type: 'MOVE', action: index, targetSide: 2, targetIndex: target, moveSeq });
+  renderBombCatPanel();
 }
 
 document.getElementById('bomb-cat-special').addEventListener('click', function (e) {
@@ -1413,7 +1269,10 @@ function applyViewData(dataStr) {
   try {
     const data = JSON.parse(dataStr);
     if (data && data.view) rpgView = data.view;
-    if (data && data.timers) timerData = data.timers;
+    if (data && data.timers) {
+      timerData = data.timers;
+      if (data.timers.connectionState) updateConnectionState(data.timers.connectionState, roomId);
+    }
     if (data && data.actionVersion) actionVersion = data.actionVersion;
     return data;
   } catch (e) {
@@ -1616,401 +1475,6 @@ function getWsUrl() {
   return proto + '//' + location.host + '/ws';
 }
 
-// ============ 账号体系 ============
-const authHeaders = () => guestToken ? { Authorization: 'Bearer ' + guestToken } : {};
-let passwordAutoUpgradeNotice = false;
-
-function setAccountHint(text, isError) {
-  const hint = document.getElementById('account-hint');
-  if (hint) { hint.textContent = text || ''; hint.style.color = isError ? 'var(--red)' : 'var(--text-dim)'; }
-}
-
-function setLoginStatus(text, isError) {
-  const el = document.getElementById('login-sub-status');
-  if (el) { el.textContent = text || ''; el.style.color = isError ? 'var(--red)' : 'var(--green)'; }
-}
-
-function setAccountSecurityStatus(text, isError) {
-  const el = document.getElementById('account-security-status');
-  if (!el) return;
-  el.textContent = text || '';
-  el.style.color = isError ? 'var(--red)' : 'var(--green)';
-}
-
-function renderAccountSecurityIdentity() {
-  const el = document.getElementById('account-security-identity');
-  if (!el || !accountInfo) return;
-  const username = accountInfo.username || '—';
-  const nickname = accountInfo.nickname || username;
-  el.textContent = '账号 ' + username + ' · 昵称 ' + nickname;
-}
-
-function openAccountSecurity() {
-  if (!accountInfo || !guestToken) return;
-  // 新手引导层级高于登录页；打开账号弹层前先收起，避免遮住表单。
-  const onboarding = document.getElementById('onboard-overlay');
-  if (onboarding) onboarding.classList.remove('show');
-  const modal = document.getElementById('account-security-modal');
-  if (!modal) return;
-  renderAccountSecurityIdentity();
-  setAccountSecurityStatus('');
-  ['old', 'new', 'confirm'].forEach(part => {
-    const input = document.getElementById('account-' + part + '-password');
-    if (input) input.value = '';
-  });
-  modal.classList.add('show');
-  const first = document.getElementById('account-old-password');
-  if (first) setTimeout(() => first.focus(), 30);
-}
-
-function closeAccountSecurity() {
-  const modal = document.getElementById('account-security-modal');
-  if (modal) modal.classList.remove('show');
-  ['old', 'new', 'confirm'].forEach(part => {
-    const input = document.getElementById('account-' + part + '-password');
-    if (input) input.value = '';
-  });
-}
-
-function accountSecurityBusy(busy) {
-  ['account-password-submit', 'account-logout-others', 'account-rotate-recovery'].forEach(id => {
-    const button = document.getElementById(id);
-    if (button) button.disabled = !!busy;
-  });
-}
-
-function setRecoveryStatus(id, text, isError) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  el.textContent = text || '';
-  el.style.color = isError ? 'var(--red)' : 'var(--green)';
-}
-
-/** 恢复码按 4 位分组展示，便于用户抄写；服务端接收时忽略分隔符。 */
-function formatRecoveryCode(code) {
-  return (code || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase().replace(/(.{4})/g, '$1-').replace(/-$/, '');
-}
-
-function showRecoveryCode(code) {
-  const value = document.getElementById('recovery-code-value');
-  if (value) value.textContent = formatRecoveryCode(code);
-  setRecoveryStatus('recovery-code-status', '');
-  const modal = document.getElementById('recovery-code-modal');
-  if (modal) modal.classList.add('show');
-}
-
-function closeRecoveryCode() {
-  const modal = document.getElementById('recovery-code-modal');
-  if (modal) modal.classList.remove('show');
-  const value = document.getElementById('recovery-code-value');
-  if (value) value.textContent = '';
-}
-
-async function copyRecoveryCode() {
-  const value = document.getElementById('recovery-code-value');
-  const code = value ? value.textContent.trim() : '';
-  if (!code) return;
-  try {
-    await navigator.clipboard.writeText(code);
-    setRecoveryStatus('recovery-code-status', '已复制。请粘贴到安全的地方保存。');
-  } catch (_) {
-    setRecoveryStatus('recovery-code-status', '复制失败，请手动抄写。', true);
-  }
-}
-
-function openPasswordRecovery() {
-  const onboarding = document.getElementById('onboard-overlay');
-  if (onboarding) onboarding.classList.remove('show');
-  const modal = document.getElementById('account-recovery-modal');
-  if (!modal) return;
-  const username = document.getElementById('account-username').value.trim();
-  const target = document.getElementById('account-recovery-username');
-  if (username) target.value = username;
-  ['recovery-code', 'recovery-password', 'recovery-confirm'].forEach(part => {
-    const input = document.getElementById('account-' + part);
-    if (input) input.value = '';
-  });
-  setRecoveryStatus('account-recovery-status', '');
-  modal.classList.add('show');
-  setTimeout(() => (target.value ? document.getElementById('account-recovery-code') : target).focus(), 30);
-}
-
-function closePasswordRecovery() {
-  const modal = document.getElementById('account-recovery-modal');
-  if (modal) modal.classList.remove('show');
-  ['recovery-code', 'recovery-password', 'recovery-confirm'].forEach(part => {
-    const input = document.getElementById('account-' + part);
-    if (input) input.value = '';
-  });
-  setRecoveryStatus('account-recovery-status', '');
-}
-
-async function recoverAccountWithCode() {
-  const username = document.getElementById('account-recovery-username').value.trim();
-  const recoveryCode = document.getElementById('account-recovery-code').value.trim();
-  const password = document.getElementById('account-recovery-password').value || '';
-  const confirm = document.getElementById('account-recovery-confirm').value || '';
-  if (!username) return setRecoveryStatus('account-recovery-status', '请输入用户名', true);
-  if (!recoveryCode) return setRecoveryStatus('account-recovery-status', '请输入恢复码', true);
-  const problem = accountPasswordProblem(password);
-  if (problem) return setRecoveryStatus('account-recovery-status', problem, true);
-  if (password !== confirm) return setRecoveryStatus('account-recovery-status', '两次输入的新密码不一致', true);
-
-  const button = document.getElementById('account-recovery-submit');
-  if (button) button.disabled = true;
-  setRecoveryStatus('account-recovery-status', '正在验证恢复码…');
-  try {
-    const response = await fetch('/api/account/recover-password', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(15000),
-      body: JSON.stringify({ username, recoveryCode, newPassword: password })
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.message || '找回失败，请重试');
-    adoptAccountSession(data);
-    closePasswordRecovery();
-    switchAuthTab('guest');
-    setLoginStatus('密码已重置，所有旧设备已退出');
-    if (data.recoveryCode) showRecoveryCode(data.recoveryCode);
-    loadFriends();
-  } catch (error) {
-    setRecoveryStatus('account-recovery-status', error.message || '找回失败，请重试', true);
-  } finally {
-    if (button) button.disabled = false;
-  }
-}
-
-/** 已登录时轮换恢复码：旧码立即失效，新码只展示一次。 */
-async function rotateRecoveryCode() {
-  if (!guestToken) return;
-  const password = window.prompt('请输入当前密码以生成新的恢复码（旧恢复码将立即失效）');
-  if (password === null) return;
-  if (!password) return setAccountSecurityStatus('请输入当前密码', true);
-  setAccountSecurityStatus('正在生成新的恢复码…');
-  try {
-    const data = await accountSecurityRequest('/api/account/rotate-recovery-code', { password });
-    if (data.recoveryCode) showRecoveryCode(data.recoveryCode);
-    setAccountSecurityStatus('新的恢复码已生成，旧码已失效');
-  } catch (error) {
-    setAccountSecurityStatus(error.message || '生成失败，请重试', true);
-  }
-}
-
-function accountPasswordProblem(password) {
-  if (!password || password.length < 8) return '新密码至少 8 位';
-  if (!/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
-    return '新密码需同时包含字母和数字';
-  }
-  return '';
-}
-
-async function accountSecurityRequest(path, body) {
-  if (!guestToken) throw new Error('请先登录账号');
-  const options = {
-    method: 'POST',
-    headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
-    signal: AbortSignal.timeout(10000)
-  };
-  if (body) options.body = JSON.stringify(body);
-  const response = await fetch(path, options);
-  let data = {};
-  try { data = await response.json(); } catch (_) {}
-  if (!response.ok) throw new Error(data.message || '操作失败，请重试');
-  return data;
-}
-
-function adoptAccountSession(data) {
-  if (!data || !data.token) return;
-  guestToken = data.token;
-  savePreference('gomoku_guest', guestToken);
-  if (data.username) {
-    accountInfo = Object.assign({}, accountInfo || {}, data);
-    document.getElementById('account-state').textContent =
-      '已登录：' + (accountInfo.nickname || accountInfo.username);
-    renderAccountSecurityIdentity();
-  }
-}
-
-async function changeAccountPassword() {
-  const oldPassword = document.getElementById('account-old-password').value || '';
-  const newPassword = document.getElementById('account-new-password').value || '';
-  const confirmPassword = document.getElementById('account-confirm-password').value || '';
-  if (!oldPassword) return setAccountSecurityStatus('请输入当前密码', true);
-  const problem = accountPasswordProblem(newPassword);
-  if (problem) return setAccountSecurityStatus(problem, true);
-  if (newPassword !== confirmPassword) return setAccountSecurityStatus('两次输入的新密码不一致', true);
-  if (newPassword === oldPassword) return setAccountSecurityStatus('新密码不能与当前密码相同', true);
-  accountSecurityBusy(true);
-  setAccountSecurityStatus('正在更新…');
-  try {
-    const data = await accountSecurityRequest('/api/account/password', {
-      oldPassword, newPassword
-    });
-    adoptAccountSession(data);
-    ['old', 'new', 'confirm'].forEach(part => {
-      const input = document.getElementById('account-' + part + '-password');
-      if (input) input.value = '';
-    });
-    setAccountSecurityStatus('密码已更新，其他设备已退出');
-    setLoginStatus('密码已更新，其他设备已退出');
-    if (data.recoveryCode) showRecoveryCode(data.recoveryCode);
-  } catch (error) {
-    setAccountSecurityStatus(error.message || '改密失败，请重试', true);
-  } finally {
-    accountSecurityBusy(false);
-  }
-}
-
-async function logoutOtherAccountSessions() {
-  accountSecurityBusy(true);
-  setAccountSecurityStatus('正在撤销其他设备…');
-  try {
-    const data = await accountSecurityRequest('/api/account/logout-others');
-    const count = Number(data.revoked || 0);
-    setAccountSecurityStatus(count > 0 ? '已退出 ' + count + ' 个其他会话' : '当前没有其他会话');
-  } catch (error) {
-    setAccountSecurityStatus(error.message || '撤销失败，请重试', true);
-  } finally {
-    accountSecurityBusy(false);
-  }
-}
-
-function switchAuthTab(mode) {
-  authTabTouched = true;
-  authMode = mode;
-  ['guest', 'login', 'register'].forEach(m => {
-    const tab = document.getElementById('tab-' + m);
-    if (tab) tab.classList.toggle('active', m === mode);
-  });
-  const fields = document.getElementById('account-fields');
-  const button = document.getElementById('join-button');
-  const pw = document.getElementById('account-password');
-  if (mode === 'guest') {
-    fields.hidden = true;
-    button.textContent = '进入大厅';
-  } else {
-    fields.hidden = false;
-    button.textContent = mode === 'register' ? '注册并进入' : '登录并进入';
-    if (pw) pw.autocomplete = mode === 'register' ? 'new-password' : 'current-password';
-  }
-  setAccountHint(mode === 'register'
-    ? '用当前游客身份注册，历史战绩与等级会完整保留。'
-    : (mode === 'login' ? '登录已有账号，换设备也能找回战绩。' : ''));
-  setLoginStatus('');
-}
-
-/** 页面加载时恢复登录态：有账号 token 就把它显示出来 */
-async function restoreAccount() {
-  const tokenAtRequest = guestToken;
-  if (!tokenAtRequest) { restoreAccountDone = true; return; }
-  try {
-    const response = await fetch('/api/account/me', {
-      headers: { Authorization: 'Bearer ' + tokenAtRequest }
-    });
-    // 请求期间用户可能已登录、退出或换号，旧响应不能覆盖新会话。
-    if (guestToken !== tokenAtRequest) return;
-    if (!response.ok) return;
-    const data = await response.json();
-    if (guestToken !== tokenAtRequest) return;
-    accountInfo = data;
-    document.getElementById('player-name').value = accountInfo.nickname || accountInfo.username;
-    document.getElementById('account-state').textContent = '已登录：' + (accountInfo.nickname || accountInfo.username);
-    document.getElementById('account-security').hidden = false;
-    document.getElementById('account-logout').hidden = false;
-    document.getElementById('player-name').readOnly = true;
-    if (accountInfo.passwordScheme && accountInfo.passwordScheme !== 'pbkdf2-sha256') {
-      passwordAutoUpgradeNotice = true;
-    }
-    // restoreAccount 是异步的：若用户在请求返回前已经点了「注册/登录」，
-    // 不能把它切回游客态，否则输入框会突然消失。authMode 的初始值本来就是
-    // 'guest'，因此必须看用户是否真的操作过页签，而不是看当前模式。
-    if (!authTabTouched) {
-      switchAuthTab('guest');
-      setAccountHint(passwordAutoUpgradeNotice
-        ? '账号已登录。下次登录会自动升级密码保护，无需操作。'
-        : '账号已登录，直接进入即可延续战绩。');
-    }
-  } catch (_) { /* 网络异常时仍可按游客进入 */ }
-  finally { restoreAccountDone = true; }
-}
-
-/** 注册或登录，成功后把返回的 token 作为统一身份凭证 */
-async function authenticateAccount() {
-  const username = (document.getElementById('account-username').value || '').trim();
-  const password = document.getElementById('account-password').value || '';
-  if (!username || !password) {
-    setAccountHint('请输入用户名和密码', true);
-    return false;
-  }
-  if (authMode === 'register' && (password.length < 8 || !/[^A-Za-z0-9]/.test(password))) {
-    setAccountHint('建议密码 8 位以上并包含符号/数字，提高账号安全', true);
-  }
-  const endpoint = authMode === 'register' ? '/api/account/register' : '/api/account/login';
-  const body = { username, password, nickname: document.getElementById('player-name').value.trim() };
-  try {
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
-      body: JSON.stringify(body)
-    });
-    const data = await response.json();
-    if (!response.ok) {
-      setAccountHint(data.message || '操作失败，请重试', true);
-      return false;
-    }
-    guestToken = data.token;
-    savePreference('gomoku_guest', guestToken);
-    accountInfo = data;
-    document.getElementById('player-name').value = data.nickname || data.username;
-    document.getElementById('account-state').textContent = '已登录：' + (data.nickname || data.username);
-    document.getElementById('account-security').hidden = false;
-    document.getElementById('account-logout').hidden = false;
-    document.getElementById('player-name').readOnly = true;
-    passwordAutoUpgradeNotice = data.passwordScheme && data.passwordScheme !== 'pbkdf2-sha256';
-    const successMessage = authMode === 'register' ? '注册成功，战绩已保留' : '登录成功';
-    // 凭证已落 localStorage，切回游客态：否则按钮仍是「注册并进入」，再点会重复注册报 409。
-    switchAuthTab('guest');
-    setLoginStatus(passwordAutoUpgradeNotice
-      ? successMessage + '，密码保护已升级'
-      : successMessage);
-    // 恢复码只在注册时明文返回一次；登录不会重复下发，避免长期留着可被截获的凭证。
-    if (data.recoveryCode) showRecoveryCode(data.recoveryCode);
-    // 身份变了（游客升级为账号或换号登录），好友列表按新身份重取
-    loadFriends();
-    return true;
-  } catch (_) {
-    setAccountHint('连接失败，请稍后重试', true);
-    return false;
-  }
-}
-
-async function accountLogout() {
-  const token = guestToken;
-  if (accountInfo && token) {
-    try {
-      await fetch('/api/account/logout', {
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + token },
-        signal: AbortSignal.timeout(5000)
-      });
-    } catch (_) {
-      // 网络中断时仍清掉本机凭证；服务端会按会话过期/后续撤销处理。
-    }
-  }
-  guestToken = null;
-  accountInfo = null;
-  try { localStorage.removeItem('gomoku_guest'); } catch (_) {}
-  document.getElementById('account-state').textContent = '当前：游客身份（战绩仅存在本浏览器）';
-  document.getElementById('account-security').hidden = true;
-  document.getElementById('account-logout').hidden = true;
-  document.getElementById('player-name').readOnly = false;
-  switchAuthTab('guest');
-  setAccountHint('已退出账号，接下来为游客身份。');
-  // 退出账号回到游客身份，好友面板按游客身份重取
-  loadFriends();
-}
-
 async function joinGame() {
   if (authMode !== 'guest') {
     if (!await authenticateAccount()) return;
@@ -2029,16 +1493,25 @@ async function joinGame() {
 }
 
 function connect(url) {
+  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+  const tokenAtConnect = guestToken;
+  let socket;
   try {
-    ws = new WebSocket(url);
+    socket = new WebSocket(url);
   } catch (e) {
     alert('WebSocket 地址无效：' + url);
     return;
   }
 
-  ws.binaryType = 'arraybuffer'; // 支持接收二进制帧
+  const previousSocket = ws;
+  ws = socket;
+  if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+  if (previousSocket && previousSocket !== socket) previousSocket.close();
+  socket.binaryType = 'arraybuffer'; // 支持接收二进制帧
 
-  ws.onopen = () => {
+  socket.onopen = () => {
+    if (ws !== socket) return;
+    hideReconnectUi();
     setStatus(true, '连接中...');
 
     // Start heartbeat
@@ -2058,7 +1531,20 @@ function connect(url) {
     send({ type: 'GET_ROOMS' });
   };
 
-  ws.onmessage = (e) => {
+  const dispatch = msg => {
+    if (ws !== socket) return;
+    // HTTP 可能先换发凭证，旧连接随后才收到旧 token 的失效消息。
+    // 这种情况下只重建连接，不能把刚取得的新凭证一并清掉。
+    if (msg.type === 'ERROR' && msg.data === 'AUTH_EXPIRED'
+        && tokenAtConnect && guestToken && tokenAtConnect !== guestToken) {
+      socket.close();
+      return;
+    }
+    handleMessage(msg);
+  };
+
+  socket.onmessage = (e) => {
+    if (ws !== socket) return;
     try {
       let msg;
       if (typeof e.data === 'string') {
@@ -2071,22 +1557,36 @@ function connect(url) {
       } else if (e.data instanceof Blob) {
         // Blob 模式（某些浏览器）
         e.data.arrayBuffer().then(buf => {
+          if (ws !== socket) return;
           const decoded = decodeBinary(buf);
-          if (decoded) handleMessage(decoded);
+          if (decoded) dispatch(decoded);
         });
         return;
       } else {
         return;
       }
-      handleMessage(msg);
+      dispatch(msg);
     } catch(err) {
       console.error('消息解析失败', err);
     }
   };
 
-  ws.onclose = () => {
+  socket.onclose = () => {
+    if (ws !== socket) return;
+    cancelWaitingActions();
+    resetHighCardChoice();
+    resetBlackjackAction();
+    if (currentGameType === 'HIGH_CARD') renderHighCardPanel();
+    if (currentGameType === 'BLACKJACK') renderBlackjackPanel();
     setStatus(false, '已断开');
     if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+
+    // 浏览器明确离线时先暂停重试，等待 online / 页面回到前台后再立即恢复；
+    // 否则移动端切网会在断网期间白白耗尽退避次数。
+    if (isBrowserOffline()) {
+      showOfflinePaused();
+      return;
+    }
 
     // 指数退避重连：delay = min(BASE * 2^attempt, MAX_DELAY) + jitter
     // 对局中（mySessionId）与「只在大厅」（有 guestToken）都要重连：
@@ -2100,47 +1600,131 @@ function connect(url) {
       // 加随机抖动 ±20%，避免雷群效应
       const jitter = exponentialDelay * (0.8 + Math.random() * 0.4);
       const delay = Math.round(jitter);
-      document.getElementById('reconnect-bar').classList.add('show');
-      document.getElementById('reconnect-bar').textContent =
-        `连接断开，${(delay/1000).toFixed(1)}秒后重连 (${reconnectAttempts}/${MAX_RECONNECT})...`;
+      setReconnectUi('连接断开，' + (delay / 1000).toFixed(1) + '秒后重连 (' + reconnectAttempts + '/' + MAX_RECONNECT + ')...', false);
       console.log(`[重连] 指数退避: attempt=${reconnectAttempts}, delay=${delay}ms`);
-      setTimeout(() => {
+      const retry = () => {
+        if (ws !== socket) return;
+        if (isBrowserOffline()) { reconnectTimer = null; showOfflinePaused(); return; }
+        if (accountTokenUpdatePending) { reconnectTimer = setTimeout(retry, 100); return; }
+        reconnectTimer = null;
         const url = document.getElementById('ws-url').value.trim() || getWsUrl();
         connect(url);
-      }, delay);
+      };
+      reconnectTimer = setTimeout(retry, delay);
+    } else if (guestToken || mySessionId) {
+      // 短暂的代理/网络故障不应把在线玩家强制踢回登录页。
+      // 保留当前房间会话和棋盘，提供可访问的人工重试入口。
+      setReconnectUi('自动重连次数已达上限，当前对局仍已保留。', true);
+      setStatus(false, '连接已断开，可继续重试');
     } else {
+      hideReconnectUi();
       gameState = 'LOBBY';
       showLogin();
     }
   };
 
-  ws.onerror = () => {
+  socket.onerror = () => {
+    if (ws !== socket) return;
     setStatus(false, '连接失败');
   };
 }
 
+function setReconnectUi(message, showRetry) {
+  const bar = document.getElementById('reconnect-bar');
+  const text = document.getElementById('reconnect-message');
+  const retry = document.getElementById('reconnect-retry');
+  if (!bar) return;
+  if (text) text.textContent = message;
+  else bar.textContent = message;
+  if (retry) retry.hidden = !showRetry;
+  bar.classList.add('show');
+}
+
+function hideReconnectUi() {
+  const bar = document.getElementById('reconnect-bar');
+  const retry = document.getElementById('reconnect-retry');
+  if (retry) retry.hidden = true;
+  if (bar) bar.classList.remove('show');
+}
+
+function hasRecoverableSession() {
+  return !!(guestToken || mySessionId);
+}
+
+function isBrowserOffline() {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+function showOfflinePaused() {
+  setReconnectUi('网络已断开，恢复后将自动重连。', false);
+  setStatus(false, '网络已断开');
+}
+
+/** 网络恢复或页面重新可见时，不必等待下一次退避计时，立即尝试回到原席位。 */
+function resumeConnectionIfNeeded(trigger) {
+  if (!hasRecoverableSession()) return;
+  if (isBrowserOffline()) { showOfflinePaused(); return; }
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+    hideReconnectUi();
+    setStatus(true, '已连接');
+    return;
+  }
+  console.log('[重连] ' + trigger + '，立即尝试恢复连接');
+  retryConnection();
+}
+
+window.addEventListener('online', () => resumeConnectionIfNeeded('网络恢复'));
+window.addEventListener('offline', () => {
+  if (!hasRecoverableSession()) return;
+  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+  showOfflinePaused();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') resumeConnectionIfNeeded('页面回到前台');
+});
+
+function retryConnection() {
+  if (!hasRecoverableSession()) return;
+  if (isBrowserOffline()) { showOfflinePaused(); return; }
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+  reconnectAttempts = 0;
+  const url = document.getElementById('ws-url').value.trim() || getWsUrl();
+  setReconnectUi('正在重新连接…', false);
+  connect(url);
+}
+
 function showLogin() {
+  updateCheckersDrawProgress();
+  hideReconnectUi();
+  resetConnectionPresence();
   document.getElementById('login-screen').style.display = 'flex';
   document.getElementById('lobby-screen').style.display = 'none';
   document.getElementById('game-screen').style.display = 'none';
 }
 
 function showLobby() {
+  resetHighCardChoice();
+  resetBlackjackAction();
+  resetConnectionPresence();
   document.getElementById('login-screen').style.display = 'none';
   document.getElementById('lobby-screen').style.display = 'block';
   document.getElementById('game-screen').style.display = 'none';
   closeRules();
   gameState = 'LOBBY';
+  updateCheckersDrawProgress();
+  buildGameSelector();
   updateRematchState(null);
   stopMatchWait(true);
   // 回到大厅时立刻刷新战绩（刚打完的那局应该马上出现在列表里）
-  loadMyStats();
+  loadMyStats(true);
   loadDailyProgress();
   loadPlayerProgress();
   loadOnlineStats();
-  loadRecentGames();
-  loadLeaderboard();
+  loadRecentGames(true);
+  loadLeaderboard(true);
   loadFriends();
+  loadRecentPlayers();
   loadMatchOverview();
   loadRecommendations();
   loadAnnouncements();
@@ -2151,7 +1735,9 @@ function showGame() {
   document.getElementById('login-screen').style.display = 'none';
   document.getElementById('lobby-screen').style.display = 'none';
   document.getElementById('game-screen').style.display = 'grid';
+  renderConnectionPresence();
   closeRules();
+  hideInviteLanding();
   document.getElementById('chat-messages').innerHTML = '<div class="chat-msg system">欢迎来到' + mod().name + '对战！</div>';
   drawBoard();
   // 好友面板位于大厅下方；切屏后从顶部展示棋盘，避免沿用大厅滚动位置而落到聊天区。
@@ -2310,19 +1896,73 @@ if ('serviceWorker' in navigator
 }
 
 function showOnboarding() {
+  // 首次入厅的延迟回调可能晚于账号弹窗打开；此时先让用户完成安全操作。
+  // 不标记已读，避免账号弹窗导致用户永久错过首次引导。
+  if (document.querySelector('.account-security-modal.show')) return;
+  const active = document.activeElement;
+  onboardingReturnFocus = active && active !== document.body ? active : null;
+  const preferred = ['GOMOKU', 'CONNECT4', 'REVERSI'].includes(selectedGameType) ? selectedGameType : 'GOMOKU';
+  selectOnboardingGame(preferred);
   const el = document.getElementById('onboard-overlay');
-  if (el) el.classList.add('show');
+  if (el) {
+    el.classList.add('show');
+    requestAnimationFrame(function () {
+      el.querySelector('[data-onboard-game].selected')?.focus({ preventScroll: true });
+    });
+  }
+}
+
+/** 新手引导只推荐三款规则短、反馈快的玩法；选择不会改变大厅当前筛选。 */
+function selectOnboardingGame(type) {
+  if (!['GOMOKU', 'CONNECT4', 'REVERSI'].includes(type) || !GameModules[type]) return;
+  onboardingGameType = type;
+  document.querySelectorAll('[data-onboard-game]').forEach(function (button) {
+    const selected = button.dataset.onboardGame === type;
+    button.classList.toggle('selected', selected);
+    button.setAttribute('aria-pressed', selected ? 'true' : 'false');
+  });
 }
 
 function dismissOnboarding() {
   const el = document.getElementById('onboard-overlay');
   if (el) el.classList.remove('show');
   savePreference('gomoku_onboarded', '1');
+  const target = onboardingReturnFocus;
+  onboardingReturnFocus = null;
+  if (target && document.contains(target) && typeof target.focus === 'function') target.focus({ preventScroll: true });
+}
+
+function trapOnboardingFocus(event) {
+  if (event.key !== 'Tab') return false;
+  const overlay = document.getElementById('onboard-overlay');
+  if (!overlay?.classList.contains('show')) return false;
+  const focusable = Array.from(overlay.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+    .filter(function (node) { return node.getClientRects().length > 0; });
+  if (!focusable.length) return false;
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  const active = document.activeElement;
+  if (!overlay.contains(active)) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus({ preventScroll: true });
+    return true;
+  }
+  if (event.shiftKey && active === first) {
+    event.preventDefault();
+    last.focus({ preventScroll: true });
+    return true;
+  }
+  if (!event.shiftKey && active === last) {
+    event.preventDefault();
+    first.focus({ preventScroll: true });
+    return true;
+  }
+  return false;
 }
 
 function startOnboardingSolo() {
   dismissOnboarding();
-  startSoloGame('GOMOKU');
+  startSoloGame(onboardingGameType || 'GOMOKU');
 }
 
 function maybeShowOnboarding() {
@@ -2345,8 +1985,7 @@ function quickMatch(entryMode) {
 function quickMatchRecommended(type) {
   if (!GameModules[type]) return;
   selectedGameType = type;
-  selectedCategory = 'ALL';
-  buildGameSelector();
+  resetGameLibraryFilters();
   updatePlayerCountSelector();
   quickMatch('RECOMMENDED');
 }
@@ -2419,19 +2058,22 @@ function renderRecommendations(rows) {
       return '<div class="recommendation-card" data-recommend="' + escHtml(row.gameType) + '">'
         + '<strong>' + escHtml(module.icon || '🎮') + ' ' + escHtml(row.name || row.gameType) + '</strong>'
         + '<small>' + escHtml(row.reason || '推荐玩法') + '</small>'
+        + '<button type="button" class="recommendation-select" data-recommend-select="'
+        + escHtml(row.gameType) + '" aria-label="选择' + escHtml(row.name || row.gameType) + '玩法">选择玩法</button>'
         + '<button type="button" class="recommendation-play" data-recommend-play="'
         + escHtml(row.gameType) + '">立即匹配</button>'
         + '</div>';
     }).join('') + '</div>';
   el.querySelectorAll('.recommendation-card').forEach(card => {
     card.onclick = function (event) {
-      if (event.target.closest('[data-recommend-play]')) return;
-      selectedGameType = card.dataset.recommend;
-      selectedCategory = 'ALL';
-      buildGameSelector();
-      updatePlayerCountSelector();
-      refreshRooms();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (event.target.closest('[data-recommend-play], [data-recommend-select]')) return;
+      selectRecommendedGame(card.dataset.recommend);
+    };
+  });
+  el.querySelectorAll('[data-recommend-select]').forEach(button => {
+    button.onclick = function (event) {
+      event.stopPropagation();
+      selectRecommendedGame(button.dataset.recommendSelect);
     };
   });
   el.querySelectorAll('[data-recommend-play]').forEach(button => {
@@ -2440,6 +2082,15 @@ function renderRecommendations(rows) {
       quickMatchRecommended(button.dataset.recommendPlay);
     };
   });
+}
+
+function selectRecommendedGame(type) {
+  if (!Object.prototype.hasOwnProperty.call(GameModules, type)) return;
+  selectedGameType = type;
+  resetGameLibraryFilters();
+  updatePlayerCountSelector();
+  refreshRooms();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 function scheduleMatchOverview() {
@@ -2468,95 +2119,6 @@ function updateGameActivityBadges() {
   renderMatchWaitHint();
 }
 
-/** 进入等待房后启动助手：已等待时长 + 同玩法等待提示 + 补电脑/邀请/返回 */
-function startMatchWait() {
-  stopMatchWait(true);
-  matchWaitStartedAt = Date.now();
-  const bar = document.getElementById('match-helper');
-  if (bar) bar.style.display = '';
-  renderMatchWait();
-  matchWaitTimer = setInterval(renderMatchWait, 1000);
-  loadMatchOverview();
-
-  // 公开匹配 20 秒仍无对手：主动给出「补电脑立即开局」出口。
-  // 低人口时段玩家最容易在这里流失；不强制、不自动开局，只把选择摆到眼前。
-  if (matchRoomIsPublic) {
-    matchTimeoutTimer = setTimeout(function () {
-      matchTimeoutTimer = null;
-      if (gameState !== 'WAITING' || !matchWaitStartedAt) return;
-      if (document.getElementById('confirm-dialog')?.classList.contains('show')) return;
-      showConfirm('暂时没有匹配到其他玩家，是否补入电脑立即开局？', function () {
-        fillSeatsWithAI();
-      });
-    }, 20000);
-  }
-}
-
-function stopMatchWait(hide) {
-  if (matchWaitTimer) {
-    clearInterval(matchWaitTimer);
-    matchWaitTimer = null;
-  }
-  if (matchTimeoutTimer) {
-    clearTimeout(matchTimeoutTimer);
-    matchTimeoutTimer = null;
-  }
-  matchWaitStartedAt = 0;
-  if (hide) {
-    const bar = document.getElementById('match-helper');
-    if (bar) bar.style.display = 'none';
-  }
-}
-
-function renderMatchWait() {
-  if (gameState !== 'WAITING' || myId === 'SPECTATOR' || !matchWaitStartedAt) {
-    stopMatchWait(true);
-    return;
-  }
-  const elapsed = Math.max(0, Math.floor((Date.now() - matchWaitStartedAt) / 1000));
-  const el = document.getElementById('match-elapsed');
-  if (el) {
-    el.textContent = '匹配中 · 已等待 ' + Math.floor(elapsed / 60) + ':'
-      + String(elapsed % 60).padStart(2, '0');
-  }
-  renderMatchWaitHint();
-}
-
-function renderMatchWaitHint() {
-  const hint = document.getElementById('match-hint');
-  if (!hint || gameState !== 'WAITING') return;
-  if (!matchRoomIsPublic) {
-    hint.textContent = '私人房间等待中 · 把房号发给好友，或补齐电脑立即开局';
-    return;
-  }
-  const g = latestMatchOverview && (latestMatchOverview.games || [])
-    .find(x => x.gameType === currentGameType);
-  if (!g) {
-    hint.textContent = '正在寻找同玩法的在线玩家…';
-    return;
-  }
-  // 总览包含自己所在的公开房，展示「还有别人」时先减掉自己这一份
-  const humans = Math.max(0, (g.waitingPlayers || 0) - 1);
-  const rooms = Math.max(0, (g.waitingRooms || 0) - 1);
-  if (humans <= 0) {
-    hint.textContent = '暂时没有别人在等这个玩法 · 邀请好友，或补齐电脑立即开局';
-  } else {
-    hint.textContent = '大厅还有 ' + rooms + ' 间等待房 · ' + humans + ' 人同玩法在等';
-  }
-}
-
-/** 等待房里一键补齐空座：让任何玩法都能在没人时立刻开打 */
-function fillSeatsWithAI() {
-  if (gameState !== 'WAITING' || myId === 'SPECTATOR') return;
-  const empty = Math.max(0, (targetPlayers || 2) - Object.keys(players).length);
-  if (empty <= 0) return;
-  for (let i = 0; i < empty; i++) {
-    setTimeout(function () { send({ type: 'ADD_AI', data: '4' }); }, i * 300);
-  }
-  setStatusMsg('正在补入 ' + empty + ' 个电脑…', 'waiting');
-  addChat('补入 ' + empty + ' 个电脑开局', 'system');
-}
-
 /** 房号归一化：允许「1cbf9a」「ROOM-1cbf9a」「 1CBF9A 」 */
 function normalizeRoomCode(raw) {
   const s = String(raw || '').trim().toUpperCase();
@@ -2577,26 +2139,12 @@ function joinByCode() {
 
 /** 按归一化后的房号加入（邀请链接也会走这里） */
 function doJoinByCode(code) {
+  inviteJoinPending = !!(pendingInviteContext && pendingInviteContext.code === code);
   matchRoomIsPublic = false;
   currentRoomPrivate = true;
   send({ type: 'JOIN', playerName: myName, gameType: selectedGameType, roomId: code, entryMode: 'CODE' });
   initGameModule(selectedGameType);
   showGame();
-}
-
-/** 复制邀请文案（房号 + 可点击链接） */
-function copyInvite() {
-  if (!roomId) return;
-  const code = roomId.replace(/^ROOM-/, '');
-  const url = location.origin + '/?room=' + encodeURIComponent(code) + '&game=' + currentGameType;
-  const text = '来下棋：房间号 ' + code + '\n' + url;
-  const done = function () { setStatusMsg('邀请已复制，发给好友即可', 'waiting'); };
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text); done(); });
-  } else {
-    fallbackCopy(text);
-    done();
-  }
 }
 
 /** 剪贴板不可用时的兜底（http 非 localhost / 旧浏览器） */
@@ -2605,10 +2153,15 @@ function fallbackCopy(text) {
   ta.value = text;
   ta.style.position = 'fixed';
   ta.style.opacity = '0';
-  document.body.appendChild(ta);
+  const previousFocus = document.activeElement;
+  const parent = document.querySelector('dialog[open]') || document.body;
+  parent.appendChild(ta);
   ta.select();
-  try { document.execCommand('copy'); } catch (e) {}
-  document.body.removeChild(ta);
+  let copied = false;
+  try { copied = document.execCommand('copy') === true; } catch (e) {}
+  ta.remove();
+  if (previousFocus && previousFocus.isConnected) previousFocus.focus({ preventScroll: true });
+  return copied;
 }
 
 function joinSpecificRoom(id, gameType) {
@@ -2627,6 +2180,7 @@ function spectateRoom(id, gameType) {
 
 function leaveRoom() {
   stopMatchWait(true);
+  resetConnectionPresence();
   if (replayMode) exitReplay();
   send({ type: 'LEAVE' });
   clearSessionBackup();
@@ -2652,12 +2206,12 @@ function leaveRoom() {
 function addAI() {
   const sel = document.getElementById('ai-difficulty');
   const difficulty = sel ? sel.value : '4';
-  send({ type: 'ADD_AI', data: difficulty });
+  if (gameState === 'WAITING' && myId !== 'SPECTATOR') send({ type: 'ADD_AI', roomId, data: difficulty });
 }
 
 function send(obj) {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
-  if (obj.type === 'JOIN' && guestToken) obj.guestToken = guestToken;
+  if (['JOIN', 'RECONNECT'].includes(obj.type) && guestToken) obj.guestToken = guestToken;
   if (actionVersion && ['MOVE', 'PASS', 'END_TURN'].includes(obj.type)) obj.actionVersion = actionVersion;
   if (useBinary && !obj.actionVersion && !obj.guestToken && obj.action === undefined && obj.type !== 'END_TURN') {
     const binary = encodeBinary(obj);
@@ -2860,109 +2414,7 @@ function startRematchCountdown() {
 // ============================================================
 // 大厅：游戏选择
 // ============================================================
-const GAME_CATEGORY = {
-  GOMOKU: 'board', REVERSI: 'board', GO9: 'board', XIANGQI: 'board', CHECKERS: 'board', JUNGLE: 'board', DARK_CHESS: 'board',
-  FLIGHT_CHESS: 'party', CONNECT4: 'board', ULTIMATE_TTT: 'board', DOTS_BOXES: 'board',
-  CARD: 'card', UNO: 'card', HIGH_CARD: 'card', BLACKJACK: 'card', BOMB_CAT: 'card', DOUDIZHU: 'card',
-  DICE_RACE: 'party', GEM_AUCTION: 'party',
-  RPG: 'duel', NIM: 'duel', QUIZ: 'duel'
-};
-const CATEGORY_LABELS = { ALL: '全部', board: '棋盘', card: '卡牌', party: '派对', duel: '对战' };
-let selectedCategory = 'ALL';
-
-function buildGameSelector() {
-  const container = document.getElementById('game-selector');
-  if (!container) return;
-  const types = Object.keys(GameModules).filter(type => selectedCategory === 'ALL' || GAME_CATEGORY[type] === selectedCategory);
-  const catBox = document.getElementById('game-categories');
-  if (catBox) {
-    catBox.innerHTML = '';
-    Object.keys(CATEGORY_LABELS).forEach(cat => {
-      const chip = document.createElement('button');
-      chip.type = 'button';
-      chip.className = 'game-category' + (cat === selectedCategory ? ' selected' : '');
-      chip.textContent = CATEGORY_LABELS[cat];
-      chip.setAttribute('role', 'tab');
-      chip.setAttribute('aria-selected', String(cat === selectedCategory));
-      chip.onclick = function () {
-        selectedCategory = cat;
-        // 切分类时保持「当前选中玩法」可见，避免建房/人机按钮指向隐藏卡片
-        const inCategory = Object.keys(GameModules).filter(t => cat === 'ALL' || GAME_CATEGORY[t] === cat);
-        if (!inCategory.includes(selectedGameType) && inCategory.length) selectedGameType = inCategory[0];
-        buildGameSelector();
-        updatePlayerCountSelector();
-        refreshRooms();
-      };
-      catBox.appendChild(chip);
-    });
-  }
-  container.innerHTML = '';
-  types.forEach(type => {
-    const m = GameModules[type];
-    const selected = type === selectedGameType;
-    const card = document.createElement('div');
-    card.className = 'game-card' + (selected ? ' selected' : '');
-    card.dataset.gameType = type;
-    card.tabIndex = 0;
-    card.setAttribute('role', 'button');
-    card.setAttribute('aria-label', m.name + '：' + (m.footer || ''));
-    // 选中卡片直接放「人机对战」按钮 —— 这是单机模式的唯一入口。
-    // 之前只能先「快速开始」进房间、再等对手、再找「添加电脑」按钮，
-    // 而那个按钮因为渲染 bug 从来没出现过，等于一个人完全没法开局。
-    card.innerHTML = `<div class="game-card-icon">${m.icon}</div>
-      <div class="game-card-name">${m.name}</div>
-      <div class="game-card-desc">${m.footer}</div>
-      <span class="game-card-activity" data-activity="${type}" style="display:none"></span>
-      <button class="btn-rules" data-rules="${type}" aria-label="查看${m.name}规则">规则</button>
-      ${selected ? `<button class="btn-solo" data-solo="${type}">▶ 人机对战</button>` : ''}`;
-    card.onclick = function (e) {
-      const rulesBtn = e.target.closest ? e.target.closest('[data-rules]') : null;
-      if (rulesBtn) {
-        e.stopPropagation();
-        openRules(rulesBtn.dataset.rules);
-        return;
-      }
-      const soloBtn = e.target.closest ? e.target.closest('[data-solo]') : null;
-      if (soloBtn) {
-        e.stopPropagation();
-        startSoloGame(soloBtn.dataset.solo);
-        return;
-      }
-      selectedGameType = type;
-      buildGameSelector();
-      updatePlayerCountSelector();
-      refreshRooms();
-    };
-    card.onkeydown = function (e) {
-      // 卡片里嵌了「规则」「人机对战」两个原生按钮。浏览器对嵌套按钮的键盘激活
-      // 行为不一致（外层 role=button 会让部分版本吞掉 Enter/Space），这里统一兜底：
-      // 焦点在卡片本身时选中玩法；焦点在内部按钮时明确触发对应动作。
-      if (e.key !== 'Enter' && e.key !== ' ') return;
-      const rulesBtn = e.target.closest ? e.target.closest('[data-rules]') : null;
-      const soloBtn = e.target.closest ? e.target.closest('[data-solo]') : null;
-      if (rulesBtn) {
-        e.preventDefault();
-        e.stopPropagation();
-        openRules(rulesBtn.dataset.rules);
-        return;
-      }
-      if (soloBtn) {
-        e.preventDefault();
-        e.stopPropagation();
-        startSoloGame(soloBtn.dataset.solo);
-        return;
-      }
-      if (e.target !== card) return;
-      e.preventDefault();
-      selectedGameType = type;
-      buildGameSelector();
-      updatePlayerCountSelector();
-      refreshRooms();
-    };
-    container.appendChild(card);
-  });
-  updateGameActivityBadges();
-}
+// Selector, search and favorites are provided by js/lobby-games.js.
 
 // ============================================================
 // 玩法规则：大厅卡片与对局内共用；内容来自 GameModules[type].rules
@@ -3037,12 +2489,37 @@ function closeRules() {
 
 // Esc 关闭；点遮罩关闭；移动端底部按钮仍可操作，不锁滚动。
 document.addEventListener('keydown', function (e) {
-  if (e.key === 'Escape' && document.getElementById('rules-modal')?.classList.contains('show')) {
-    closeRules();
+  if (trapMyReportsFocus(e)) return;
+  if (e.key === 'Tab' && trapOnboardingFocus(e)) return;
+  if (e.key === 'Escape') {
+    const accountModal = document.getElementById('account-security-modal');
+    const rotationPanel = document.getElementById('recovery-rotate-panel');
+    if (accountModal?.classList.contains('show') && rotationPanel && !rotationPanel.hidden) {
+      e.preventDefault();
+      cancelRecoveryRotation();
+      return;
+    }
   }
+  if (e.key !== 'Escape') return;
+  if (document.getElementById('onboard-overlay')?.classList.contains('show')) {
+    e.preventDefault();
+    dismissOnboarding();
+    return;
+  }
+  if (document.getElementById('rules-modal')?.classList.contains('show')) {
+    closeRules();
+    return;
+  }
+  if (document.getElementById('profile-modal')?.classList.contains('show')) closePlayerProfile();
 });
 document.getElementById('rules-modal')?.addEventListener('click', function (e) {
   if (e.target === e.currentTarget) closeRules();
+});
+document.getElementById('profile-modal')?.addEventListener('click', function (e) {
+  if (e.target === e.currentTarget) closePlayerProfile();
+});
+document.getElementById('onboard-overlay')?.addEventListener('click', function (e) {
+  if (e.target === e.currentTarget) dismissOnboarding();
 });
 
 /**
@@ -3398,13 +2875,12 @@ function handleMessage(msg) {
     case 'ROOM_LIST':
       // 收到 ROOM_LIST 说明连接已恢复：无论此前停在登录页还是大厅，都复位重连计数
       reconnectAttempts = 0;
-      document.getElementById('reconnect-bar').classList.remove('show');
+      hideReconnectUi();
       setStatus(true, '已连接');
       // 首次收到 ROOM_LIST 说明连接合法，正式进入大厅
       if (document.getElementById('login-screen').style.display !== 'none') {
         document.getElementById('login-screen').style.display = 'none';
         showLobby();
-        buildGameSelector();
         updatePlayerCountSelector();
         loadLeaderboard();
         maybeShowOnboarding();
@@ -3448,9 +2924,14 @@ function handleMessage(msg) {
 
     case 'PLAYER_STATUS':
       // 玩家断线/重连通知（不重置棋盘）
+      if (msg.roomId && msg.roomId !== roomId) break;
+      try {
+        if (msg.data) updateConnectionState(JSON.parse(msg.data), msg.roomId || roomId);
+      } catch (_) { }
       if (msg.message) {
-        setStatusMsg(msg.message, 'waiting');
         addChat(msg.message, 'system');
+        // 新协议使用持续连接提示，保留当前回合的操作指引；旧协议仍显示文字通知。
+        if (!msg.data) setStatusMsg(msg.message, 'waiting');
       }
       break;
 
@@ -3479,6 +2960,31 @@ function handleMessage(msg) {
       break;
 
     case 'ERROR':
+      if (msg.data === 'ADD_AI_REJECTED') {
+        if (gameState === 'WAITING' && (!msg.roomId || msg.roomId === roomId)) finishAiFill(msg.message);
+        break;
+      }
+      // 从邀请链接自动进房期间，任何加入错误都必须退出空白对局页；认证失效仍走账号恢复流程。
+      if (inviteJoinPending && msg.data !== 'AUTH_EXPIRED' && msg.data !== 'SESSION_REVOKED') {
+        inviteJoinPending = false;
+        pendingInviteContext = null;
+        hideInviteLanding();
+        showLobby();
+        const message = /加入房间|房间号|房间可能|已开局|已满/.test(msg.message || '')
+          ? '邀请房间已失效，已返回大厅'
+          : (msg.message || '邀请加入失败，已返回大厅');
+        showConfirm(message, null);
+        break;
+      }
+      if (msg.data === 'AUTH_EXPIRED') {
+        expireAccountSession(msg.message);
+        break;
+      }
+      // 当前设备改密的 HTTP 响应会携新 token；保留 session 以恢复原座位。
+      if (msg.data === 'SESSION_REVOKED') {
+        setStatusMsg(msg.message || '登录凭证已更新，正在重新连接…', 'waiting');
+        break;
+      }
       // Silently handle reconnect failure — clear stale session
       if (msg.message && msg.message.includes('重连')) {
         mySessionId = null;
@@ -3509,9 +3015,14 @@ function handleMessage(msg) {
       }
       // 落子被拒：用服务端回传的真实手数校准本地 moveSeq
       // （否则本地序号一旦超前，后续每一步都会被服务端判为 seq 不匹配而永久失败）
+      handleHighCardError(msg);
+      handleBlackjackError();
       if (msg.message === '无效落子' && msg.data !== null && msg.data !== undefined) {
         const serverSeq = parseInt(msg.data, 10);
         if (!isNaN(serverSeq)) moveSeq = serverSeq;
+        if (currentGameType === 'BATTLESHIP' && typeof resetBattleshipPendingPlacement === 'function') {
+          resetBattleshipPendingPlacement();
+        }
         setStatusMsg('该落子无效，已同步手数，请重试', 'opponent-turn');
         break;
       }
@@ -3524,7 +3035,14 @@ function handleMessage(msg) {
 }
 
 function handleWaiting(msg) {
+  resetConnectionPresence();
   gameState = 'WAITING';
+  updateCheckersDrawProgress();
+  if (inviteJoinPending) {
+    inviteJoinPending = false;
+    pendingInviteContext = null;
+    hideInviteLanding();
+  }
   if (msg.playerId) myId = msg.playerId;
   const waitingType = msg.gameType || currentGameType;
   const waitingCapacity = waitingType === currentGameType ? targetPlayers : null;
@@ -3556,7 +3074,7 @@ function handleWaiting(msg) {
     wMsg = (myId === 'SPECTATOR') ? '等待玩家加入...' : '等待对手加入...';
   }
   if (gameState === 'WAITING' && roomId && myId !== 'SPECTATOR') {
-    wMsg += '（房号 ' + roomId.replace(/^ROOM-/, '') + '，点「复制邀请」发给好友）';
+    wMsg += '（房号 ' + roomId.replace(/^ROOM-/, '') + '，点「邀请好友」分享）';
   }
   setStatusMsg(wMsg, 'waiting');
   addChat(wMsg, 'system');
@@ -3584,10 +3102,13 @@ function handleRoomInfo(msg) {
     if (data.players && Array.isArray(data.players)) {
       data.players.forEach(p => { players[p.id] = p; });
     }
+    updateConnectionState(data.connectionState || null, roomId);
     updateRematchState(data.rematch);
     renderSpectatorLine(data.spectatorCount, data.spectators);
+    restoreChatHistory(data.chatHistory);
 
     updatePlayerPanel();
+    syncWaitingRoom(msg.roomId);
   } catch(e) {
     console.error('handleRoomInfo error', e);
   }
@@ -3649,14 +3170,12 @@ function handleRoomList(msg) {
       const info = document.createElement('div');
       info.className = 'room-card-info';
 
-      const playersText = r.players.length > 0 ? r.players.map(escHtml).join(' vs ') : '空房间';
       const countDiv = document.createElement('div');
       countDiv.style.cssText = 'font-size:0.75rem;margin-top:4px;';
       countDiv.textContent = gameName + ' | 人数: ' + r.playerCount + '/' + (r.targetPlayers || 2) + ' | 观众: ' + r.spectatorCount;
 
       const playerDiv = document.createElement('div');
-      playerDiv.textContent = '玩家: ';
-      playerDiv.innerHTML = '玩家: ' + playersText;
+      playerDiv.textContent = '玩家: ' + (r.players.length > 0 ? r.players.join(' vs ') : '空房间');
 
       info.appendChild(playerDiv);
       info.appendChild(countDiv);
@@ -3695,6 +3214,7 @@ function handleRoomList(msg) {
 }
 
 function handleGameSync(msg) {
+  resetConnectionPresence();
   roomId = msg.roomId;
   if (msg.gameType) initGameModule(msg.gameType);
   let restoredResult = null;
@@ -3727,9 +3247,11 @@ function handleGameSync(msg) {
     applyRoomVisibility(data.roomData);
     actionVersion = data.roomData.actionVersion || null;
     data.roomData.players.forEach(p => { players[p.id] = p; });
+    updateConnectionState(data.roomData.connectionState || data.timers?.connectionState || null, roomId);
     updateRematchState(data.roomData.rematch);
     currentTurn = data.roomData.currentTurn;
     renderSpectatorLine(data.roomData.spectatorCount, data.roomData.spectators);
+    restoreChatHistory(data.roomData.chatHistory);
 
     // 非棋盘玩法没有盘面，view 才是真正的状态来源
     if (data.roomData.view) rpgView = data.roomData.view;
@@ -3756,14 +3278,25 @@ function handleGameSync(msg) {
     if (Number.isInteger(data.moveCount)) moveCount = data.moveCount;
     moveSeq = Number.isInteger(data.moveSeq) ? data.moveSeq : moveCount;
   } catch(e) {}
+  // GAME_SYNC also acknowledges rejected versioned actions. Keep a legal
+  // deployment preview, but release its submit lock so the player can retry.
+  if (currentGameType === 'BATTLESHIP' && typeof resetBattleshipPendingPlacement === 'function') {
+    resetBattleshipPendingPlacement();
+  }
+  updateCheckersDrawProgress();
 
   document.getElementById('room-id').textContent = '房号: ' + roomId.replace(/^ROOM-/, '') + (myId === 'SPECTATOR' ? ' (观战中)' : '');
   document.getElementById('move-count').textContent = '落子数: ' + moveCount;
+  if (inviteJoinPending) {
+    inviteJoinPending = false;
+    pendingInviteContext = null;
+    hideInviteLanding();
+  }
   hideSettlementEntry();
 
   // 重连成功：隐藏登录页
   reconnectAttempts = 0;
-  document.getElementById('reconnect-bar').classList.remove('show');
+  hideReconnectUi();
   document.getElementById('login-screen').style.display = 'none';
   showGame();
   setStatus(true, '已连接');
@@ -3775,10 +3308,20 @@ function handleGameSync(msg) {
   drawBoard();
 
   addChat(`系统：${msg.message}`, 'system');
+  if (gameState === 'WAITING' && myId !== 'SPECTATOR') {
+    startMatchWait();
+    syncWaitingRoom(roomId);
+  } else stopMatchWait(true);
   if (restoredResult) handleGameOver(restoredResult);
 }
 
 function handleGameStart(msg) {
+  resetConnectionPresence();
+  if (inviteJoinPending) {
+    inviteJoinPending = false;
+    pendingInviteContext = null;
+    hideInviteLanding();
+  }
   myId = msg.playerId;
   myStone = msg.stone;
   updateRematchState(null);
@@ -3805,8 +3348,10 @@ function handleGameStart(msg) {
     actionVersion = data.actionVersion || null;
     players = {};
     data.players.forEach(p => { players[p.id] = p; });
+    updateConnectionState(data.connectionState || null, roomId);
     currentTurn = data.currentTurn;
     renderSpectatorLine(data.spectatorCount, data.spectators);
+    restoreChatHistory(data.chatHistory);
     // 非棋盘玩法：开局就带上完整战斗状态，面板不用等第一手才出内容
     if (data.view) rpgView = data.view;
     // 暗棋开局需要 legalFlips 才能标记哪些暗子可以翻
@@ -3859,8 +3404,10 @@ function handleGameMove(msg) {
   if (m.html) {
     const data = applyViewData(msg.data);
     if (data && typeof data.turn === 'number') currentTurn = data.turn;
-    moveCount++;
-    if (typeof msg.moveSeq === 'number' && msg.moveSeq > 0) moveSeq = msg.moveSeq;
+    // 手数与协议序号独立同步；退出等状态刷新不一定新增一手。
+    if (Number.isSafeInteger(data?.moveCount) && data.moveCount >= 0) moveCount = data.moveCount;
+    else moveCount++;
+    if (Number.isSafeInteger(msg.moveSeq) && msg.moveSeq >= 0) moveSeq = msg.moveSeq;
     document.getElementById('move-count').textContent = '手数: ' + moveCount;
     updateTurnStatus();
     drawBoard();
@@ -3876,11 +3423,9 @@ function handleGameMove(msg) {
   } else if (m.usePieceValues) {
     // 棋子移动类游戏（象棋）：盘面由 effects 权威更新（清起点 + 落终点）
     lastMove = [r, c];
-    moveCount++;
   } else {
     board[r][c] = msg.stone;
     lastMove = [r, c];
-    moveCount++;
   }
   // 新一手开始后清掉上一手遗留的选中格；否则被吃掉/移走的起点仍会显示选框。
   selectedFrom = null;
@@ -3891,7 +3436,10 @@ function handleGameMove(msg) {
     const data = JSON.parse(msg.data);
     moveData = data;
     currentTurn = data.turn;
-    if (data.timers) timerData = data.timers;
+    if (data.timers) {
+      timerData = data.timers;
+      if (data.timers.connectionState) updateConnectionState(data.timers.connectionState, roomId);
+    }
     if (data.actionVersion) actionVersion = data.actionVersion;
     if (data.effects && data.effects.length) {
       const autoPassSide = m.applyEffects(board, data.effects);
@@ -3905,10 +3453,14 @@ function handleGameMove(msg) {
     currentTurn = parseInt(msg.data) || (msg.stone === 1 ? 2 : 1);
   }
 
+  // PASS 也是真实行动；用权威手数校准跳过、重发和普通走子。
+  if (Number.isSafeInteger(moveData?.moveCount) && moveData.moveCount >= 0) moveCount = moveData.moveCount;
+  else moveCount++; // 兼容不带手数的旧消息
+
   // 同步 moveSeq：服务端是唯一权威，无论大小都以它为准。
   // 若只在「服务端更大」时同步，一旦本地序号超前（丢过响应/重发过消息），
   // 后续每一步都会被判 seq 不匹配而永久失败。
-  if (typeof msg.moveSeq === 'number' && msg.moveSeq > 0) {
+  if (Number.isSafeInteger(msg.moveSeq) && msg.moveSeq >= 0) {
     moveSeq = msg.moveSeq;
   }
 
@@ -4048,11 +3600,17 @@ const GAME_OVER_GUIDES = {
     draw: '最高宝石分出现并列。',
     tip: '先看拍品图录与双方收藏：补齐三色可多得 8 分，不值得争抢时弃拍回收金币。'
   },
+  LIARS_DICE: {
+    win: '你保住了骰子，成为最后留场的玩家。',
+    lose: '你已失去全部骰子；每次开盅都要结合自己的骰面和全桌数量判断。',
+    draw: '本局未产生唯一留场者。',
+    tip: '1 点不是万能；自己的同点骰越少，对高数量叫注越该谨慎。上一轮的骰子在新一轮已全部重摇。'
+  },
   BLACKJACK: {
-    win: '你的点数比庄家更接近 21 点，或庄家爆点。',
-    lose: '庄家更接近 21 点，或你的手牌爆点。',
-    draw: '你的点数与庄家相同。',
-    tip: '先看庄家明牌再决定要牌；接近爆点时要及时停牌。'
+    win: '本席战胜庄家；起手黑杰克优先于普通 21 点。',
+    lose: '本席输给庄家，或因爆牌、离场判负。',
+    draw: '你与庄家同点，且没有一方凭天然黑杰克优先获胜。',
+    tip: '先看庄家明牌与自己的软硬点数，再决定要牌或停牌。'
   },
   HIGH_CARD: {
     win: '五轮结束后你的累计得分最高。',
@@ -4094,16 +3652,19 @@ function applyRoomVisibility(data) {
  * 结算原因文案：服务端 finishReason 优先，旧服务端回退到原有胜负文案。
  * 认输/超时/断线/离场都不能被说成「对手先连成五子」。
  */
-function gameOverReasonText(finishReason, outcome) {
+function gameOverReasonText(finishReason, outcome, forfeited = false) {
   const reason = String(finishReason || '').toUpperCase();
   const texts = {
-    SURRENDER: '你主动认输了本局。',
-    TIMEOUT: '你方用完了步时或总时间，本局判负。',
-    DISCONNECT: '有一方掉线且未在宽限期内重连，本局结束。',
-    LEFT: '有玩家提前离开房间，本局结束。',
-    DRAW: '双方都未能分出胜负，本局为平局。'
+    SURRENDER: { self: '你主动认输了本局。', other: '有玩家认输' },
+    TIMEOUT: { self: '你因超时被判负，本局结束。', other: '有玩家超时' },
+    DISCONNECT: { self: '你掉线后未在宽限期内重连，本局判负。', other: '有玩家掉线且未在宽限期内重连' },
+    LEFT: { self: '你提前离开房间，本局判负。', other: '有玩家提前离开房间' }
   };
-  if (texts[reason]) return texts[reason];
+  if (texts[reason]) {
+    if (forfeited) return texts[reason].self;
+    return texts[reason].other + (outcome === 'win' ? '，你获得了本局胜利。' : '，本局结束。');
+  }
+  if (reason === 'DRAW') return '本局未能分出胜负，判为平局。';
   return '';
 }
 
@@ -4111,6 +3672,17 @@ function gameOverReasonText(finishReason, outcome) {
 function hideSettlementEntry() {
   document.getElementById('gameover-overlay').classList.remove('show');
   document.getElementById('restart-bar').style.display = 'none';
+  // 旧局的社交关系不能跟到下一局：先让所有在途请求失效，再收起卡片。
+  postgameSocialVersion++;
+  postgameSocialOpponents = [];
+  postgameSocialProfiles = {};
+  postgameSocialBusy.clear();
+  const social = document.getElementById('gameover-social');
+  if (social) social.hidden = true;
+  const socialList = document.getElementById('gameover-social-list');
+  if (socialList) socialList.innerHTML = '';
+  const socialStatus = document.getElementById('gameover-social-status');
+  if (socialStatus) { socialStatus.hidden = true; socialStatus.textContent = ''; socialStatus.classList.remove('error'); }
   const overlayNext = document.getElementById('gameover-nextmatch');
   const barNext = document.getElementById('restart-bar-nextmatch');
   if (overlayNext) overlayNext.style.display = 'none';
@@ -4125,6 +3697,8 @@ function gameOverGuide(type, outcome) {
 
 function handleGameOver(msg) {
   gameState = 'OVER';
+  updateCheckersDrawProgress();
+  resetConnectionPresence();
   showSurrenderBtn();
   const overlay = document.getElementById('gameover-overlay');
   const result = document.getElementById('gameover-result');
@@ -4140,13 +3714,19 @@ function handleGameOver(msg) {
 
   const isSpectator = myId === 'SPECTATOR';
   const overData = JSON.parse(msg.data || '{}');
+  if (['BATTLESHIP', 'BLACKJACK', 'DOTS_BOXES', 'FLIGHT_CHESS'].includes(currentGameType) && overData.view) {
+    rpgView = overData.view;
+    drawBoard();
+  }
   applyRoomVisibility(overData);
   lastGameOverEvent = overData.event || null;
   const winningSides = overData.winningSides || [];
   const drawingSides = overData.drawingSides || [];
+  const blackjackResult = currentGameType === 'BLACKJACK' ? overData.view?.players?.find(p => p.side === myStone)?.result : undefined;
   const isPush = drawingSides.includes(myStone);
   const decisiveNoWinner = overData.decisiveNoWinner === true;
-  const isDraw = isPush || (msg.winner === 'draw' && winningSides.length === 0 && !decisiveNoWinner);
+  const isDraw = typeof blackjackResult === 'number' ? blackjackResult === 0
+    : isPush || (msg.winner === 'draw' && winningSides.length === 0 && !decisiveNoWinner);
   const isWin = !isPush && (msg.winner === myId || winningSides.includes(myStone));
 
   // 解析附加数据（分数 + 获胜连线 + ELO + 对局记录）
@@ -4203,7 +3783,10 @@ function handleGameOver(msg) {
 
   const outcome = isDraw ? 'draw' : isWin ? 'win' : 'lose';
   const guide = gameOverGuide(currentGameType, outcome);
-  const reasonText = gameOverReasonText(overData.finishReason, outcome);
+  // 退出名单可能累计多轮淘汰；只有唯一退出者才可归因本次原因，避免误指先前被淘汰的人。
+  const reasonText = gameOverReasonText(overData.finishReason, outcome,
+    outcome === 'lose' && Array.isArray(overData.forfeitedPlayerIds)
+      && overData.forfeitedPlayerIds.length === 1 && overData.forfeitedPlayerIds[0] === myId);
   if (insight) {
     insight.hidden = isSpectator || !guide.text;
     insight.replaceChildren();
@@ -4222,6 +3805,12 @@ function handleGameOver(msg) {
       tip.textContent = '下次可以：' + guide.tip;
       insight.append(label, text, tip);
     }
+  }
+
+  const profileBtn = document.getElementById('gameover-profile');
+  if (profileBtn) {
+    const hasOpponent = !isSpectator && Object.values(players).some(p => p && p.id !== myId && !p.ai && p.friendCode);
+    profileBtn.style.display = hasOpponent ? 'inline-block' : 'none';
   }
 
   // 只有通过公开快速匹配进入的房间才提供「匹配下一局」；私人房、约战和人机房保持原有出口。
@@ -4252,6 +3841,7 @@ function handleGameOver(msg) {
   // 重画一次，让回合提示与手牌可用性跟着 gameState=OVER 一起失效。
   if (mod().html) drawBoard();
 
+  overlay.scrollTop = 0;
   overlay.classList.add('show');
 
   // 结算成长反馈：先记下终局前的快照，等成长与任务都刷新后再对比，
@@ -4261,6 +3851,10 @@ function handleGameOver(msg) {
   Promise.all([loadDailyProgress(), refreshProgressForRewards(beforeProgress, 2)]).then(function () {
     renderGameoverRewards(beforeProgress, beforeQuests);
   });
+  // 赛后社交：用当前座位里的公开好友码补全关系，减少「打开名片再申请」的步骤。
+  showPostgameSocial();
+  // 终局后刷新「最近同玩」：让玩家能在结算页直接打开刚才对手的名片。
+  setTimeout(loadRecentPlayers, 300);
 }
 
 /** 终局查询可能早于存档索引（服务端已先存档再广播，这里再兜一层），没看到经验就短暂重试 */
@@ -4325,6 +3919,478 @@ function handleGameChat(msg) {
 }
 
 // ============================================================
+// 玩家名片：座位/好友/排行榜共用；只按公开好友码查询
+// ============================================================
+let myFriendCode = '';
+let profileRequest = 0;
+let profileCode = '';
+
+/** 座位卡上的名片按钮：电脑与没有好友码的旧服务端不渲染。 */
+function seatProfileButton(player) {
+  if (!player || player.ai || !player.friendCode) return null;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'seat-profile-btn';
+  button.title = player.id === myId ? '我的名片' : '查看玩家名片';
+  button.textContent = '名片';
+  button.addEventListener('click', () => openPlayerProfile(player.friendCode));
+  return button;
+}
+
+function openPlayerProfile(code) {
+  const normalized = String(code || '').trim().toUpperCase();
+  if (!/^[A-HJ-NP-Z2-9]{8}$/.test(normalized)) { setStatusMsg('名片编码无效', 'error'); return; }
+  profileCode = normalized;
+  const modal = document.getElementById('profile-modal');
+  if (!modal) return;
+  modal.classList.add('show');
+  document.getElementById('profile-name').textContent = '玩家名片';
+  document.getElementById('profile-sub').textContent = '加载中…';
+  document.getElementById('profile-online').hidden = true;
+  document.getElementById('profile-avatar').textContent = '…';
+  document.getElementById('profile-body').dataset.playerId = '';
+  document.getElementById('profile-body').innerHTML = '<div class="profile-loading">正在读取公开战绩…</div>';
+  loadPlayerProfile(normalized);
+}
+
+/** 打开自己的名片；尚未加载好友面板时先取一次好友码。 */
+function openMyProfile() {
+  if (myFriendCode) { openPlayerProfile(myFriendCode); return; }
+  if (!guestToken) { setStatusMsg('请先进入大厅', 'error'); return; }
+  fetch('/api/friends', { headers: { Authorization: 'Bearer ' + guestToken } })
+    .then(r => r.ok ? r.json() : Promise.reject(new Error('unauthorized')))
+    .then(data => {
+      myFriendCode = (data.me && data.me.code) || '';
+      if (!myFriendCode) throw new Error('尚未生成好友码');
+      openPlayerProfile(myFriendCode);
+    })
+    .catch(() => setStatusMsg('名片暂不可用，请稍后重试', 'error'));
+}
+function closePlayerProfile() {
+  const modal = document.getElementById('profile-modal');
+  if (modal) modal.classList.remove('show');
+  profileRequest++;
+}
+
+function loadPlayerProfile(code) {
+  if (!guestToken) return;
+  const request = ++profileRequest;
+  fetch('/api/players/' + encodeURIComponent(code), { headers: { Authorization: 'Bearer ' + guestToken } })
+    .then(async r => {
+      const body = await r.json().catch(() => null);
+      if (!r.ok) throw new Error((body && body.message) || '名片加载失败');
+      return body;
+    })
+    .then(profile => {
+      if (request !== profileRequest || code !== profileCode) return;
+      renderPlayerProfile(profile);
+    })
+    .catch(error => {
+      if (request !== profileRequest) return;
+      document.getElementById('profile-sub').textContent = '名片加载失败';
+      document.getElementById('profile-body').innerHTML = '<div class="profile-empty">' + escHtml(error.message || '稍后重试') + '</div>';
+    });
+}
+
+/** 名片只展示公开统计；relationship 决定是否出现私聊/约战/加好友等动作。 */
+function renderPlayerProfile(p) {
+  const name = p.name || '玩家';
+  document.getElementById('profile-name').textContent = name;
+  document.getElementById('profile-avatar').textContent = String(name).slice(0, 1).toUpperCase();
+  document.getElementById('profile-sub').textContent = '好友码 ' + (p.code || profileCode)
+    + (p.relationship === 'self' ? ' · 这是你' : p.relationship === 'friend' ? ' · 好友' : '');
+  const online = document.getElementById('profile-online');
+  online.hidden = p.relationship === 'none' || p.online !== true;
+  online.textContent = p.roomId ? '对局中' : '在线';
+
+  const season = p.season || {};
+  const h2h = p.headToHead;
+  const recent = p.recentGames || [];
+  const achievements = p.achievements || [];
+  const relationship = p.relationship || 'none';
+  const actions = [];
+  if (relationship === 'none') {
+    actions.push('<button class="btn-outline profile-action" onclick="profileAddFriend()">加好友</button>');
+  } else if (relationship === 'incoming') {
+    actions.push('<button class="btn-match profile-action" onclick="profileRespondRequest(\'accept\')">同意好友申请</button>');
+    actions.push('<button class="btn-outline profile-action" onclick="profileRespondRequest(\'decline\')">拒绝</button>');
+  } else if (relationship === 'outgoing') {
+    actions.push('<button class="btn-outline profile-action" onclick="profileCancelRequest()">撤回申请</button>');
+  } else if (relationship === 'friend') {
+    actions.push('<button class="btn-outline profile-action" onclick="closePlayerProfile(); openFriendChat(\'' + escHtml(p.id || '') + '\')">私聊</button>');
+    if (p.online && !p.roomId) actions.push('<button class="btn-match profile-action" onclick="closePlayerProfile(); challengeFriend(\'' + escHtml(p.id || '') + '\')">约战</button>');
+    if (p.roomId && p.joinable) actions.push('<button class="btn-outline profile-action" onclick="closePlayerProfile(); joinFriendRoom(\'' + escHtml(p.roomId) + '\',\'' + escHtml(p.gameType || '') + '\')">加入房间</button>');
+  }
+
+  const seasonLine = season.tier
+    ? '<span class="profile-season-tier">' + escHtml(season.tier) + '</span> ' + (season.points || 0) + ' 分'
+    : '本赛季尚未计分' + ((season.games || 0) > 0 ? ' · ' + season.games + ' 局真人' : '');
+  const h2hHtml = h2h
+    ? '<div class="profile-section"><div class="profile-section-title">与你交手</div><div class="profile-h2h">'
+      + '<span><b>' + (h2h.games || 0) + '</b> 场</span><span class="h2h-win">你胜 ' + (h2h.wins || 0) + '</span>'
+      + '<span>平 ' + (h2h.draws || 0) + '</span><span class="h2h-lose">你负 ' + (h2h.losses || 0) + '</span></div></div>'
+    : '';
+  const recentHtml = recent.length
+    ? recent.map(g => {
+        const result = g.result === 'WIN' ? '胜' : g.result === 'LOSE' ? '负' : '平';
+        return '<div class="profile-game-row"><span class="profile-game-result ' + (g.result === 'WIN' ? 'win' : g.result === 'LOSE' ? 'lose' : 'draw') + '">' + result + '</span>'
+          + '<span class="profile-game-main"><b>' + escHtml(g.gameLabel || g.gameType || '对局') + '</b>'
+          + '<small>' + escHtml((g.opponents || []).join(' vs ') || '—') + '</small></span>'
+          + '<span class="profile-game-time">' + escHtml(formatStamp(g.endedAt)) + '</span></div>';
+      }).join('')
+    : '<div class="profile-empty">还没有完成的对局</div>';
+  const badgeHtml = achievements.length
+    ? achievements.map(a => '<span class="profile-badge" title="' + escHtml(a.desc || '') + '">★ ' + escHtml(a.name || '') + '</span>').join('')
+    : '<span class="profile-empty-inline">还没有解锁成就</span>';
+
+  const bodyEl = document.getElementById('profile-body');
+  bodyEl.dataset.playerId = p.id || '';
+  bodyEl.innerHTML =
+    '<div class="profile-stats">'
+    + '<div><b>Lv.' + (p.level || 1) + '</b><span>' + escHtml(p.title || '新手') + '</span></div>'
+    + '<div><b>' + (p.totalGames || 0) + '</b><span>对局</span></div>'
+    + '<div><b>' + (p.winRate || 0) + '%</b><span>胜率</span></div>'
+    + '<div><b>' + (p.gameTypes || 0) + '</b><span>玩法</span></div>'
+    + '</div>'
+    + '<div class="profile-meta"><span>赛季 ' + seasonLine + '</span><span>成就 ' + (p.achievementsUnlocked || 0) + '/' + (p.achievementsTotal || 0) + '</span></div>'
+    + '<div class="profile-level"><div class="profile-level-fill" style="width:' + Math.max(0, Math.min(100, p.levelProgress || 0)) + '%"></div></div>'
+    + h2hHtml
+    + '<div class="profile-section"><div class="profile-section-title">代表成就</div><div class="profile-badges">' + badgeHtml + '</div></div>'
+    + '<div class="profile-section"><div class="profile-section-title">最近对局</div><div class="profile-games">' + recentHtml + '</div></div>'
+    + (actions.length ? '<div class="profile-actions">' + actions.join('') + '</div>' : '');
+}
+
+function profileAddFriend() {
+  if (!profileCode) return;
+  fetch('/api/friends/requests', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + guestToken },
+    body: JSON.stringify({ target: profileCode })
+  })
+    .then(async r => {
+      const body = await r.json().catch(() => null);
+      if (!r.ok) throw new Error((body && body.message) || '申请失败');
+      setStatusMsg('好友申请已发送', 'waiting');
+      loadPlayerProfile(profileCode);
+      loadFriends();
+    })
+    .catch(e => setStatusMsg(e.message || '申请失败', 'error'));
+}
+
+function profileRespondRequest(action) {
+  const profile = document.getElementById('profile-body');
+  const id = profile ? profile.dataset.playerId : '';
+  if (!id) { setStatusMsg('请刷新好友列表后再试', 'error'); return; }
+  fetch('/api/friends/requests/' + encodeURIComponent(id) + '/' + (action === 'decline' ? 'decline' : 'accept'), {
+    method: 'POST', headers: { Authorization: 'Bearer ' + guestToken }
+  })
+    .then(async r => {
+      const body = await r.json().catch(() => null);
+      if (!r.ok) throw new Error((body && body.message) || '操作失败');
+      setStatusMsg(action === 'accept' ? '已添加好友' : '已拒绝申请', action === 'accept' ? 'win' : 'waiting');
+      loadFriends();
+      loadPlayerProfile(profileCode);
+    })
+    .catch(e => setStatusMsg(e.message || '操作失败', 'error'));
+}
+
+function profileCancelRequest() {
+  const profile = document.getElementById('profile-body');
+  const id = profile ? profile.dataset.playerId : '';
+  if (!id) { setStatusMsg('请刷新好友列表后再试', 'error'); return; }
+  fetch('/api/friends/requests/' + encodeURIComponent(id), {
+    method: 'DELETE', headers: { Authorization: 'Bearer ' + guestToken }
+  })
+    .then(async r => {
+      const body = await r.json().catch(() => null);
+      if (!r.ok) throw new Error((body && body.message) || '撤回失败');
+      setStatusMsg('已撤回申请', 'waiting');
+      loadFriends();
+      loadPlayerProfile(profileCode);
+    })
+    .catch(e => setStatusMsg(e.message || '撤回失败', 'error'));
+}
+
+/** 赛后社交：从本局座位取真人对手，异步补全名片关系；失败不阻断结算主流程。 */
+function showPostgameSocial() {
+  const panel = document.getElementById('gameover-social');
+  const list = document.getElementById('gameover-social-list');
+  if (!panel || !list) return;
+  const version = ++postgameSocialVersion;
+  postgameSocialProfiles = {};
+  postgameSocialBusy.clear();
+  const status = document.getElementById('gameover-social-status');
+  if (status) { status.hidden = true; status.textContent = ''; status.classList.remove('error'); }
+
+  postgameSocialOpponents = Object.values(players)
+    .filter(p => p && p.id !== myId && !p.ai && p.friendCode)
+    .sort((a, b) => (a.stone || 0) - (b.stone || 0));
+  if (myId === 'SPECTATOR' || !postgameSocialOpponents.length) {
+    panel.hidden = true;
+    list.innerHTML = '';
+    return;
+  }
+  panel.hidden = false;
+  renderPostgameSocial();
+
+  // 名片接口是关系的唯一权威来源；座位上的好友码只用于定位，不能据此推断已是好友。
+  postgameSocialOpponents.forEach(opponent => {
+    const code = opponent.friendCode;
+    fetch('/api/players/' + encodeURIComponent(code), {
+      headers: { Authorization: 'Bearer ' + guestToken }, cache: 'no-store'
+    })
+      .then(async response => {
+        const body = await response.json().catch(() => null);
+        if (!response.ok) throw new Error((body && body.message) || '名片加载失败');
+        return body;
+      })
+      .then(profile => {
+        if (version !== postgameSocialVersion) return;
+        postgameSocialProfiles[opponent.id] = profile;
+        renderPostgameSocial();
+      })
+      .catch(() => {
+        if (version !== postgameSocialVersion) return;
+        postgameSocialProfiles[opponent.id] = { unavailable: true };
+        renderPostgameSocial();
+      });
+  });
+}
+
+/** 好友事件到达时刷新结算卡关系；保留当前操作状态与提示，不重新开一轮骨架。 */
+function refreshPostgameSocialRelations() {
+  const panel = document.getElementById('gameover-social');
+  if (!panel || panel.hidden || !postgameSocialOpponents.length || !guestToken) return;
+  const version = postgameSocialVersion;
+  postgameSocialOpponents.forEach(opponent => {
+    fetch('/api/players/' + encodeURIComponent(opponent.friendCode), {
+      headers: { Authorization: 'Bearer ' + guestToken }, cache: 'no-store'
+    })
+      .then(r => r.ok ? r.json() : null)
+      .then(profile => {
+        if (version !== postgameSocialVersion || !profile) return;
+        postgameSocialProfiles[opponent.id] = profile;
+        renderPostgameSocial();
+      })
+      .catch(() => {});
+  });
+}
+
+function postgameSocialName(opponent) {
+  const profile = postgameSocialProfiles[opponent.id];
+  return (profile && profile.name) || opponent.name || '对手';
+}
+
+function postgameSocialRelation(profile) {
+  if (!profile || profile.unavailable) return { label: '关系加载失败', action: 'retry', className: 'unknown' };
+  if (profile.relationship === 'friend') return { label: '已是好友', action: 'profile', className: 'friend' };
+  if (profile.relationship === 'incoming') return { label: '对方申请加你', action: 'accept', className: 'incoming' };
+  if (profile.relationship === 'outgoing') return { label: '申请已发送', action: 'profile', className: 'outgoing' };
+  if (profile.relationship === 'self') return { label: '这是你', action: '', className: 'self' };
+  return { label: '本局新对手', action: 'add', className: 'stranger' };
+}
+
+function postgameDuelState(identityId) {
+  const now = Date.now() + duelClockOffset;
+  const incoming = (duelData.incoming || []).find(invite => invite.fromId === identityId && inviteIsLive(invite, now));
+  const outgoing = (duelData.outgoing || []).find(invite => invite.toId === identityId && inviteIsLive(invite, now));
+  return { incoming, outgoing };
+}
+
+function postgameDuelAvailable(profile) {
+  return gameState === 'OVER' && targetPlayers === 2 && !!profile && !!profile.id && profile.relationship === 'friend'
+    && profile.online === true && profile.roomState === 'FINISHED'
+    && profile.roomId === roomId;
+}
+
+function postgameDuelGameType() {
+  const candidates = [currentGameType, selectedGameType, duelGameType, 'GOMOKU'];
+  return candidates.find(type => {
+    const game = GameModules[type];
+    return game && (game.minPlayers || 2) <= 2 && (game.maxPlayers || 2) >= 2;
+  }) || null;
+}
+
+function postgameDuelButton(action, label, value, disabled, primary) {
+  const handlers = { invite: 'postgameStartDuel', accept: 'postgameAcceptDuel',
+    decline: 'postgameDeclineDuel', cancel: 'postgameCancelDuel' };
+  const handler = handlers[action];
+  if (!handler) return '';
+  const argument = JSON.stringify(value).replace(/"/g, '&quot;');
+  const classes = (primary ? 'btn-match' : 'btn-outline') + ' gameover-social-action gameover-duel-action';
+  return '<button type="button" class="' + classes + '" data-postgame-duel="' + action
+    + '" onclick="' + handler + '(' + argument + ')"' + (disabled ? ' disabled' : '') + '>'
+    + escHtml(label) + '</button>';
+}
+
+function renderPostgameDuelActions(profile, playerId) {
+  if (!postgameDuelAvailable(profile)) return '';
+  const state = postgameDuelState(profile.id);
+  const busy = duelActions.size > 0;
+  if (state.incoming) {
+    const accepting = duelActions.has('postgame-accept:' + state.incoming.id);
+    return postgameDuelButton('accept', accepting ? '正在开局…' : '接受约战', state.incoming.id, busy, true)
+      + postgameDuelButton('decline', '拒绝', state.incoming.id, busy, false);
+  }
+  if (state.outgoing) {
+    const cancelling = duelActions.has('postgame-cancel:' + state.outgoing.id);
+    return '<span class="gameover-duel-wait">' + (cancelling ? '正在撤回…' : '等待应战') + '</span>'
+      + postgameDuelButton('cancel', '撤回约战', state.outgoing.id, busy, false);
+  }
+  const gameType = postgameDuelGameType();
+  if (!gameType) return '';
+  const inviting = duelActions.has('postgame-invite:' + profile.id);
+  return postgameDuelButton('invite', inviting ? '正在发送…' : '约战下一局', playerId, busy, true);
+}
+
+function renderPostgameSocial() {
+  const list = document.getElementById('gameover-social-list');
+  if (!list) return;
+  list.innerHTML = postgameSocialOpponents.map(opponent => {
+    const profile = postgameSocialProfiles[opponent.id];
+    const relation = postgameSocialRelation(profile);
+    // 请求尚未返回时给骨架文案，避免把「加载中」误写成「第一次交手」。
+    if (!profile) {
+      return '<div class="gameover-social-row" data-player-id="' + escHtml(opponent.id) + '">'
+        + '<div class="gameover-social-main"><strong>' + escHtml(postgameSocialName(opponent)) + '</strong>'
+        + '<small>正在读取你们的关系与交手记录…</small></div>'
+        + '<span class="gameover-social-relation">加载中</span>'
+        + '<button type="button" class="btn-outline gameover-social-action" disabled>请稍候</button></div>';
+    }
+    const h2h = profile && profile.headToHead;
+    const record = h2h && h2h.games
+      ? '交手 ' + h2h.games + ' 场 · ' + (h2h.wins || 0) + ' 胜 ' + (h2h.draws || 0) + ' 平 ' + (h2h.losses || 0) + ' 负'
+      : '这是你们第一次交手';
+    const busy = postgameSocialBusy.has(opponent.id);
+    let action = '';
+    if (relation.action === 'add') {
+      action = '<button type="button" class="btn-match gameover-social-action" onclick="postgameAddFriend(' + JSON.stringify(opponent.id).replace(/"/g, '&quot;') + ')"'
+        + (busy ? ' disabled' : '') + '>' + (busy ? '发送中…' : '加好友') + '</button>';
+    } else if (relation.action === 'accept') {
+      action = '<button type="button" class="btn-match gameover-social-action" onclick="postgameAcceptFriend(' + JSON.stringify(opponent.id).replace(/"/g, '&quot;') + ')"'
+        + (busy ? ' disabled' : '') + '>' + (busy ? '处理中…' : '同意好友') + '</button>';
+    } else if (relation.action === 'retry') {
+      action = '<button type="button" class="btn-outline gameover-social-action" onclick="showPostgameSocial()">重试</button>';
+    } else {
+      action = '<button type="button" class="btn-outline gameover-social-action" onclick="openPlayerProfile(\'' + escHtml(opponent.friendCode) + '\')">查看名片</button>';
+    }
+    return '<div class="gameover-social-row" data-player-id="' + escHtml(opponent.id) + '">'
+      + '<div class="gameover-social-main"><strong>' + escHtml(postgameSocialName(opponent)) + '</strong>'
+      + '<small>' + escHtml(record) + '</small></div>'
+      + '<span class="gameover-social-relation ' + relation.className + '">' + escHtml(relation.label) + '</span>'
+      + '<div class="gameover-social-actions">' + action + renderPostgameDuelActions(profile, opponent.id) + '</div></div>';
+  }).join('');
+}
+
+function postgameStartDuel(playerId) {
+  const profile = postgameSocialProfiles[playerId];
+  if (!guestToken || !postgameDuelAvailable(profile) || duelActions.size) return;
+  const gameType = postgameDuelGameType();
+  if (!gameType) { setPostgameSocialStatus('当前玩法不支持双人约战', true); return; }
+  performDuelAction('postgame-invite:' + profile.id, '/api/duels', 'POST', { target: profile.id, gameType });
+}
+
+function postgameAcceptDuel(inviteId) { respondDuel(inviteId, 'accept'); }
+function postgameDeclineDuel(inviteId) { respondDuel(inviteId, 'decline'); }
+function postgameCancelDuel(inviteId) { respondDuel(inviteId, 'cancel'); }
+
+function setPostgameSocialStatus(text, isError) {
+  const status = document.getElementById('gameover-social-status');
+  if (!status) return;
+  status.hidden = !text;
+  status.textContent = text || '';
+  status.classList.toggle('error', Boolean(isError));
+}
+
+function postgameFriendAction(playerId, path, successText) {
+  if (!playerId || postgameSocialBusy.has(playerId)) return;
+  const version = postgameSocialVersion;
+  postgameSocialBusy.add(playerId);
+  renderPostgameSocial();
+  fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + guestToken }
+  })
+    .then(async response => {
+      const body = await response.json().catch(() => null);
+      if (!response.ok) throw new Error((body && body.message) || '操作失败');
+      if (version !== postgameSocialVersion) return;
+      setPostgameSocialStatus(successText, false);
+      loadFriends();
+      const opponent = postgameSocialOpponents.find(p => p.id === playerId);
+      if (!opponent) return;
+      return fetch('/api/players/' + encodeURIComponent(opponent.friendCode), {
+        headers: { Authorization: 'Bearer ' + guestToken }, cache: 'no-store'
+      }).then(r => r.ok ? r.json() : null).then(profile => {
+        if (version !== postgameSocialVersion || !profile) return;
+        postgameSocialProfiles[playerId] = profile;
+      });
+    })
+    .catch(error => {
+      if (version === postgameSocialVersion) setPostgameSocialStatus(error.message || '操作失败', true);
+    })
+    .finally(() => {
+      if (version !== postgameSocialVersion) return;
+      postgameSocialBusy.delete(playerId);
+      renderPostgameSocial();
+    });
+}
+
+function postgameAddFriend(playerId) {
+  const opponent = postgameSocialOpponents.find(p => p.id === playerId);
+  if (!opponent) return;
+  if (!guestToken || postgameSocialBusy.has(playerId)) return;
+  const version = postgameSocialVersion;
+  postgameSocialBusy.add(playerId);
+  renderPostgameSocial();
+  fetch('/api/friends/requests', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + guestToken },
+    body: JSON.stringify({ target: opponent.friendCode })
+  })
+    .then(async response => {
+      const body = await response.json().catch(() => null);
+      if (!response.ok) throw new Error((body && body.message) || '申请失败');
+      if (version !== postgameSocialVersion) return;
+      setPostgameSocialStatus('好友申请已发送，等对方同意后就能直接约战', false);
+      loadFriends();
+      return fetch('/api/players/' + encodeURIComponent(opponent.friendCode), {
+        headers: { Authorization: 'Bearer ' + guestToken }, cache: 'no-store'
+      }).then(r => r.ok ? r.json() : null).then(profile => {
+        if (version !== postgameSocialVersion || !profile) return;
+        postgameSocialProfiles[playerId] = profile;
+      });
+    })
+    .catch(error => {
+      if (version === postgameSocialVersion) setPostgameSocialStatus(error.message || '申请失败', true);
+    })
+    .finally(() => {
+      if (version !== postgameSocialVersion) return;
+      postgameSocialBusy.delete(playerId);
+      renderPostgameSocial();
+    });
+}
+
+function postgameAcceptFriend(playerId) {
+  const opponent = postgameSocialOpponents.find(p => p.id === playerId);
+  const profile = postgameSocialProfiles[playerId];
+  if (!opponent) return;
+  // 座位的 id 是玩家 id；好友申请的路径参数是身份 id，必须用名片返回的 id。
+  if (!profile || !profile.id) {
+    setPostgameSocialStatus('申请状态已更新，正在刷新…', false);
+    refreshPostgameSocialRelations();
+    return;
+  }
+  postgameFriendAction(playerId, '/api/friends/requests/' + encodeURIComponent(profile.id) + '/accept', '已添加好友');
+}
+
+/** 结算页的「对手名片」：只对双人真人局显示。 */
+function openOpponentProfile() {
+  const opponents = Object.values(players).filter(p => p && p.id !== myId && !p.ai && p.friendCode);
+  if (!opponents.length) { setStatusMsg('本局没有可查看的真人对手', 'error'); return; }
+  openPlayerProfile(opponents[0].friendCode);
+}
+// ============================================================
 // UI 更新
 // ============================================================
 function updatePlayerPanel() {
@@ -4339,29 +4405,154 @@ function updatePlayerPanel() {
     const label = (mod().sides || [])[side - 1]?.label || '座位 ' + side;
     if (player) {
       const total = timerData.seatTotals?.[side - 1] ?? mod().totalTime;
-      // 队伍徽标：同队队员显示同一个 PTY 短码，一眼看出谁是一起来的
-      const partyChip = player.partyId
-        ? '<span class="seat-party" title="队伍 ' + escHtml(player.partyId) + '">' + escHtml(String(player.partyId).replace(/^PTY-/, '队 ')) + '</span>'
-        : '';
-      slot.innerHTML = `<div class="player-card"><div class="player-card-top">
-        <span class="seat-number">${side}</span><div class="player-name ${player.id === myId ? 'you' : ''}">${escHtml(player.name)}${player.id === myId ? '（你）' : ''}</div>
-        <span class="timer-display" id="timer-${side}">${formatTime(total)}</span></div>
-        <div class="player-stats">${partyChip}${escHtml(label)} · 胜 ${player.wins || 0}${player.tier ? ' · <span class="seat-tier">' + escHtml(player.tier) + '</span>' : ''}${targetPlayers === 2 ? ' · ELO ' + (player.elo || 1200) : ''}</div>
-        <div id="turn-${side}" style="display:none"><span class="turn-badge">● 行动中</span><span id="step-timer-${side}" class="timer-display">${timerData.stepTime}s</span></div></div>`;
+      const card = document.createElement('div'); card.className = 'player-card';
+      card.dataset.playerId = player.id; card.dataset.side = String(side);
+      const top = document.createElement('div'); top.className = 'player-card-top';
+      const number = document.createElement('span'); number.className = 'seat-number'; number.textContent = String(side);
+      const name = document.createElement('div'); name.className = 'player-name' + (player.id === myId ? ' you' : '');
+      name.textContent = String(player.name || '玩家') + (player.id === myId ? '（你）' : '');
+      const timer = document.createElement('span'); timer.className = 'timer-display'; timer.id = 'timer-' + side; timer.textContent = formatTime(total);
+      top.append(number, name, timer);
+      const stats = document.createElement('div'); stats.className = 'player-stats';
+      if (player.partyId) {
+        const party = document.createElement('span'); party.className = 'seat-party';
+        party.title = '队伍 ' + String(player.partyId); party.textContent = String(player.partyId).replace(/^PTY-/, '队 '); stats.appendChild(party);
+      }
+      stats.appendChild(document.createTextNode(String(label) + ' · 胜 ' + (player.wins || 0)));
+      if (player.tier) { const tier = document.createElement('span'); tier.className = 'seat-tier'; tier.textContent = player.tier; stats.append(' · ', tier); }
+      if (targetPlayers === 2) stats.append(' · ELO ' + (player.elo || 1200));
+      const profile = seatProfileButton(player); if (profile) stats.appendChild(profile);
+      const presence = document.createElement('span'); presence.className = 'seat-presence'; presence.hidden = true;
+      const turn = document.createElement('div'); turn.id = 'turn-' + side; turn.style.display = 'none';
+      const badge = document.createElement('span'); badge.className = 'turn-badge'; badge.textContent = '● 行动中';
+      const step = document.createElement('span'); step.id = 'step-timer-' + side; step.className = 'timer-display'; step.textContent = timerData.stepTime + 's';
+      turn.append(badge, step); card.append(top, stats, presence, turn); slot.appendChild(card);
     } else {
-      slot.innerHTML = `<div class="waiting-slot">${escHtml(label)} · 等待玩家</div>`;
+      const waiting = document.createElement('div'); waiting.className = 'waiting-slot'; waiting.textContent = String(label) + ' · 等待玩家'; slot.appendChild(waiting);
       if (gameState === 'WAITING' && myId !== 'SPECTATOR') {
         const button = document.createElement('button'); button.className = 'btn-outline add-ai-seat';
-        button.textContent = '添加电脑'; button.onclick = addAI; slot.firstChild.appendChild(button);
+        button.textContent = '添加电脑'; button.onclick = addAI; waiting.appendChild(button);
       }
     }
     container.appendChild(slot);
   }
   if (gameState === 'PLAYING') updateTurnStatus();
   else updateTimerDisplay();
+  renderConnectionPresence();
+}
+
+/** 使用服务端时间 + 单调经过时间，避免设备时钟不准或重复快照延长宽限。 */
+function connectionServerTime() {
+  return connectionState ? connectionState.serverTime + Math.max(0, performance.now() - connectionStateReceivedAt) : 0;
+}
+
+function updateConnectionState(snapshot, snapshotRoomId) {
+  if (!snapshot) { resetConnectionPresence(); return; }
+  if (snapshotRoomId !== roomId || !Number.isFinite(snapshot.serverTime) || !Array.isArray(snapshot.seats)) return;
+  if (connectionState?.roomId === snapshotRoomId && snapshot.serverTime < connectionState.sourceTime) return;
+  const estimatedNow = connectionState?.roomId === snapshotRoomId ? connectionServerTime() : 0;
+  connectionState = {
+    roomId: snapshotRoomId,
+    sourceTime: snapshot.serverTime,
+    serverTime: Math.max(snapshot.serverTime, estimatedNow),
+    seats: snapshot.seats.filter(seat => seat && typeof seat.playerId === 'string'
+      && Number.isInteger(seat.side) && seat.side > 0 && typeof seat.connected === 'boolean').map(seat => ({
+        playerId: seat.playerId, side: seat.side, connected: seat.connected,
+        reconnectDeadline: !seat.connected && Number.isFinite(seat.reconnectDeadline) && seat.reconnectDeadline > 0
+          ? seat.reconnectDeadline : null
+      }))
+  };
+  connectionStateReceivedAt = performance.now();
+  renderConnectionPresence();
+}
+
+function resetConnectionPresence() {
+  if (connectionPresenceTimer) clearInterval(connectionPresenceTimer);
+  connectionPresenceTimer = null;
+  connectionState = null;
+  connectionStateReceivedAt = 0;
+  renderConnectionPresence();
+}
+
+function renderConnectionPresence() {
+  const notice = document.getElementById('connection-presence');
+  if (!notice) return;
+  const visible = gameState !== 'LOBBY' && !replayMode
+    && document.getElementById('game-screen').style.display !== 'none';
+  const seats = connectionState?.roomId === roomId ? connectionState.seats : [];
+  const now = connectionServerTime();
+  const offline = [];
+  const activeRound = gameState === 'PLAYING' || gameState === 'SPECTATING';
+  document.querySelectorAll('#player-seats .player-card[data-player-id]').forEach(card => {
+    const seat = seats.find(s => s.playerId === card.dataset.playerId && String(s.side) === card.dataset.side);
+    const disconnected = !!seat && !seat.connected;
+    card.classList.toggle('is-offline', disconnected);
+    card.dataset.connectionState = seat ? disconnected ? 'offline' : 'online' : 'unknown';
+    const badge = card.querySelector('.seat-presence');
+    if (!badge) return;
+    const remaining = disconnected && activeRound && seat.reconnectDeadline
+      ? Math.max(0, Math.ceil((seat.reconnectDeadline - now) / 1000)) : null;
+    badge.hidden = !disconnected;
+    badge.textContent = !disconnected ? '' : remaining === null ? '离线'
+      : remaining > 0 ? '离线 · 重连 ' + remaining + '秒' : '离线 · 待裁定';
+    if (disconnected) offline.push({ seat, remaining, name: players[seat.playerId]?.name || '第 ' + seat.side + ' 席' });
+  });
+  const show = visible && gameState !== 'OVER' && offline.length > 0;
+  notice.hidden = !show;
+  const title = notice.querySelector('.connection-presence-title');
+  const list = notice.querySelector('.connection-presence-seats');
+  const hint = notice.querySelector('.connection-presence-hint');
+  const titleText = show ? offline.length + ' 位玩家暂时离线' : '';
+  if (title.textContent !== titleText) title.textContent = titleText;
+  if (show) {
+    offline.forEach((entry, i) => {
+      let row = list.children[i];
+      if (!row) {
+        row = document.createElement('li');
+        row.appendChild(document.createElement('span')).className = 'presence-player';
+        row.appendChild(document.createElement('span')).className = 'presence-deadline';
+        list.appendChild(row);
+      }
+      row.firstElementChild.textContent = '第 ' + entry.seat.side + ' 席 · ' + entry.name;
+      row.lastElementChild.textContent = entry.remaining === null ? '等待重新连接'
+        : entry.remaining > 0 ? '重连剩余 ' + entry.remaining + ' 秒' : '期限已到，等待服务端确认';
+    });
+    while (list.children.length > offline.length) list.lastElementChild.remove();
+    hint.textContent = offline.some(entry => entry.remaining !== null)
+      ? '行动计时与总用时继续，可能提前判负；最终结果以服务端为准。'
+      : '连接恢复后会自动更新席位状态。';
+  } else {
+    list.textContent = '';
+    hint.textContent = '';
+  }
+  const ticking = show && offline.some(entry => entry.remaining !== null && entry.remaining > 0);
+  if (ticking && !connectionPresenceTimer) connectionPresenceTimer = setInterval(renderConnectionPresence, 1000);
+  else if (!ticking && connectionPresenceTimer) {
+    clearInterval(connectionPresenceTimer);
+    connectionPresenceTimer = null;
+  }
+}
+
+function updateCheckersDrawProgress() {
+  const el = document.getElementById('checkers-draw-progress');
+  if (!el) return;
+  const quietTurns = rpgView?.quietTurns;
+  const drawAfterQuietTurns = rpgView?.drawAfterQuietTurns;
+  const valid = currentGameType === 'CHECKERS' && (gameState === 'PLAYING' || gameState === 'SPECTATING')
+    && Number.isInteger(quietTurns) && quietTurns >= 0
+    && Number.isInteger(drawAfterQuietTurns) && drawAfterQuietTurns > 0;
+  if (!valid) {
+    el.hidden = true;
+    el.textContent = '';
+    return;
+  }
+  el.textContent = '无进展计数 ' + Math.min(quietTurns, drawAfterQuietTurns) + ' / ' + drawAfterQuietTurns
+    + ' 个半回合 · 吃子或升王后归零';
+  el.hidden = false;
 }
 
 function updateTurnStatus() {
+  updateCheckersDrawProgress();
   // 显示/隐藏认输按钮
   var surrenderRow = document.getElementById('surrender-row');
   if (surrenderRow) {
@@ -4400,6 +4591,7 @@ function updateTurnStatus() {
     const flightPhase = currentGameType === 'FLIGHT_CHESS' ? rpgView?.phase : null;
     const hint = simultaneous ? '同时选择中 · 提交后停止计时'
       : currentGameType === 'GO9' ? '你的回合（点击落子或停一手）'
+      : currentGameType === 'LIARS_DICE' ? '你的回合 · 选择叫注或开盅质疑'
       : ultimateRegion ? '你的回合 · ' + ultimateRegion
       : currentGameType === 'DOTS_BOXES' ? (rpgView?.continued ? '围成 ' + rpgView.lastCaptured + ' 格，继续画边！' : '你的回合，点击两点之间的空边')
       : flightPhase === 'SKIP' ? '掷出 ' + (rpgView?.dice || '—') + ' 点，无棋可走，请点「跳过本回合」'
@@ -4413,14 +4605,12 @@ function updateTurnStatus() {
       ? rpgView.players.find(p => p.side === currentTurn) : null;
     setStatusMsg(simultaneous
       ? myId === 'SPECTATOR' ? '观战中 · 等待玩家提交' : '已提交或已退出，等待其他玩家'
+      : currentGameType === 'LIARS_DICE' ? (myId === 'SPECTATOR' ? '观战中 · ' : rpgView?.players?.find(p => p.side === myStone)?.active === false ? '你已离场 · ' : '') + '等待第 ' + currentTurn + ' 席叫注或开盅'
       : ultimateRegion ? (myId === 'SPECTATOR' ? '观战中 · ' : '等待对方 · ') + ultimateRegion
       : currentGameType === 'DOTS_BOXES' ? (myId === 'SPECTATOR' ? '观战中 · ' : '等待 · ') + '第 ' + currentTurn + ' 号画边'
       : flightTurn ? '等待 ' + flightTurn.name + ' 掷骰或走子...' : '等待对方行棋...', 'opponent-turn');
     if (!mod().html) canvas.style.cursor = 'not-allowed';
   }
-  // 大厅/等待态下页脚展示当前游戏说明
-  const footer = document.getElementById('board-footer');
-  if (footer) footer.textContent = mod().footer;
   updateTimerDisplay();
 }
 
@@ -4464,14 +4654,36 @@ function addChat(text, type, name, isMe) {
 
   if (type === 'system') {
     div.className = 'chat-msg system';
-    div.textContent = text;
+    div.textContent = String(text ?? '');
   } else {
     div.className = 'chat-msg';
-    div.innerHTML = `<span class="msg-name ${type}">${name}：</span>${escHtml(text)}`;
+    // 名称和消息都来自服务端/历史快照，使用 DOM 文本节点而不是 innerHTML，
+    // 防止昵称中的标签或属性内容进入房间聊天 DOM。
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'msg-name ' + (type === 'me' ? 'me' : 'other');
+    nameSpan.textContent = String(name || '玩家') + '：';
+    div.appendChild(nameSpan);
+    div.appendChild(document.createTextNode(String(text ?? '')));
   }
 
   container.appendChild(div);
   container.scrollTop = container.scrollHeight;
+}
+
+/** 服务端快照中的短聊天上下文：重连/观战恢复最近消息，仍由当前房间隔离。 */
+function restoreChatHistory(history) {
+  const container = document.getElementById('chat-messages');
+  if (!container || !Array.isArray(history)) return;
+  container.replaceChildren();
+  const welcome = document.createElement('div');
+  welcome.className = 'chat-msg system';
+  welcome.textContent = '欢迎来到' + ((typeof mod === 'function' && mod()?.name) || '棋战大厅') + '对战！';
+  container.appendChild(welcome);
+  history.forEach(entry => {
+    if (!entry || typeof entry.message !== 'string') return;
+    const mine = entry.playerId && entry.playerId === myId;
+    addChat(entry.message, mine ? 'me' : 'other', entry.playerName || '玩家', mine);
+  });
 }
 
 function escHtml(str) {
@@ -4494,8 +4706,10 @@ function getTimerClass(seconds) {
 }
 
 function handleTimerSync(msg) {
+  if (msg.roomId && msg.roomId !== roomId) return;
   try {
     const data = JSON.parse(msg.data);
+    if (data.connectionState) updateConnectionState(data.connectionState, msg.roomId || roomId);
     timerData.stepTime = data.stepTime;
     timerData.blackTotal = data.blackTotal;
     timerData.whiteTotal = data.whiteTotal;
@@ -4538,6 +4752,7 @@ function enterReplay() {
   hideSettlementEntry();
 
   replayMode = true;
+  renderConnectionPresence();
   replayIndex = 0;
   replayPlaying = false;
   savedBoard = board.map(r => [...r]); // 快照当前棋盘
@@ -4558,6 +4773,7 @@ function enterReplay() {
 
 function exitReplay() {
   replayMode = false;
+  renderConnectionPresence();
   replayPlaying = false;
   if (replayTimer) { clearInterval(replayTimer); replayTimer = null; }
   document.getElementById('replay-bar').style.display = 'none';
@@ -4660,12 +4876,14 @@ function changeReplaySpeed() {
 let rmMoves = [];         // 复盘棋谱
 let rmEffects = [];       // 与棋谱对齐的每手效果
 let rmInitialBoard = null; // 随机开局玩法（暗棋）的开局盘面
+let rmTerminalInactiveSides = null; // 新版记录中的公开终局离场席位；旧记录为空
 let rmGameType = 'GOMOKU';
 let rmPlayerCount = 2;
 let rmShareId = null;
 let rmIndex = 0;
 let rmTimer = null;
 let rmPlaying = false;
+let rmReplayEmpty = false;
 const RM_SPEED = 350;
 
 const GAME_TYPE_LABEL = {
@@ -4692,6 +4910,7 @@ const GAME_TYPE_LABEL = {
   DOUDIZHU: '斗地主'
   ,DICE_RACE: '骰子竞速'
   ,GEM_AUCTION: '宝石拍卖'
+  ,LIARS_DICE: '骰盅吹牛'
 };
 
 function gameTypeLabel(type) {
@@ -4706,26 +4925,7 @@ function formatStamp(ts) {
   return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
 }
 
-/** 加载「我的战绩」（按当前选中的排行榜游戏页签统计） */
-function loadMyStats() {
-  if (!myName) return;
-  fetch(guestToken ? '/api/me/stats?gameType=' + selectedLbType : '/api/stats/player/' + encodeURIComponent(myName) + '?gameType=' + selectedLbType, { headers: guestToken ? { Authorization: 'Bearer ' + guestToken } : {} })
-    .then(r => r.json())
-    .then(s => {
-      const set = (id, val) => {
-        const el = document.getElementById(id);
-        if (el) el.textContent = val;
-      };
-      set('my-win', s.wins || 0);
-      set('my-lose', s.losses || 0);
-      set('my-draw', s.draws || 0);
-      set('my-rate', s.total ? s.winRate + '%' : '—');
-      // 多人休闲局也计入胜/负/平；ELO 只对计分局有意义，避免把默认 1200 当成竞技分展示
-      if (s.rankedTotal) set('my-elo', 'ELO ' + s.elo + (s.casualTotal ? ' · 休闲 ' + s.casualTotal : ''));
-      else set('my-elo', s.casualTotal ? '休闲局 ' + s.casualTotal : 'ELO —');
-    })
-    .catch(() => {});
-}
+// Personal stats and public recent-game feeds live in js/lobby-history.js.
 
 /** 渲染签到卡片：未签到显示可点按钮，已签到显示今日已领与连续天数 */
 function renderCheckInStatus(s) {
@@ -4827,13 +5027,16 @@ function renderDailyQuests(s) {
   if (streakEl) streakEl.textContent = '连续 ' + (s.streakDays || 0) + ' 天';
   box.innerHTML = (s.quests || []).map(q => {
     const reward = q.rewardXp || 0;
+    const desc = q.desc || '';
     let action;
     if (q.claimed) action = '<span class="quest-claimed">已领取</span>';
     else if (q.claimable) action = '<button class="quest-claim" onclick="claimQuest(\'' + escHtml(q.id) + '\')">领取</button>';
     else action = '<strong>' + Math.min(q.progress || 0, q.goal || 1) + '/' + (q.goal || 1) + '</strong>';
-    return '<div class="daily-item ' + (q.claimed || q.claimable ? 'done' : '') + '" title="' + escHtml(q.desc || '') + '">'
+    return '<div class="daily-item ' + (q.claimed || q.claimable ? 'done' : '') + '" title="' + escHtml(desc) + '">'
       + '<span class="daily-icon">' + escHtml(q.icon || '🎯') + '</span>'
-      + '<span class="daily-label">' + escHtml(q.name || '') + ' <em class="quest-xp">+' + reward + ' XP</em></span>'
+      + '<span class="daily-copy"><span class="daily-label">' + escHtml(q.name || '')
+      + ' <em class="quest-xp">+' + reward + ' XP</em></span>'
+      + '<span class="daily-description">' + escHtml(desc) + '</span></span>'
       + action + '</div>';
   }).join('');
 }
@@ -4877,6 +5080,46 @@ function loadFriends() {
     .catch(() => { if (!friendsLoadedOnce) listEl.textContent = '好友服务暂不可用'; });
 }
 
+// ============ 最近同玩玩家：从本人对局历史派生，赛后直接查看名片 ============
+
+let recentPlayersLoadedOnce = false;
+
+/** 只在大厅进入/终局后刷新，避免每 15 秒好友轮询都全量扫一遍历史。 */
+function loadRecentPlayers() {
+  const panel = document.getElementById('recent-players-panel');
+  const list = document.getElementById('recent-players-list');
+  if (!panel || !list || !guestToken) return;
+  fetch('/api/players/recent?limit=8', { headers: { Authorization: 'Bearer ' + guestToken }, cache: 'no-store' })
+    .then(r => r.ok ? r.json() : Promise.reject(new Error('unauthorized')))
+    .then(data => renderRecentPlayers(data.players || []))
+    .catch(() => {
+      if (!recentPlayersLoadedOnce) { panel.hidden = true; list.innerHTML = ''; }
+    });
+}
+
+function renderRecentPlayers(players) {
+  const panel = document.getElementById('recent-players-panel');
+  const list = document.getElementById('recent-players-list');
+  if (!panel || !list) return;
+  recentPlayersLoadedOnce = true;
+  panel.hidden = !players.length;
+  if (!players.length) { list.innerHTML = ''; return; }
+  list.innerHTML = players.map(p => {
+    const result = p.result === 'WIN' ? '上局你胜' : p.result === 'LOSE' ? '上局你负' : '上局平局';
+    const relation = p.relationship === 'friend'
+      ? (p.online === true ? '<span class="recent-online">在线</span>' : '<span class="recent-offline">好友</span>')
+      : p.relationship === 'incoming' ? '<span class="recent-relation">待你同意</span>'
+      : p.relationship === 'outgoing' ? '<span class="recent-relation">已申请</span>' : '';
+    return '<div class="recent-player-row">'
+      + '<button type="button" class="recent-player-main" onclick="openPlayerProfile(\'' + escHtml(p.code) + '\')">'
+      + '<b>' + escHtml(p.name || '玩家') + '</b>'
+      + '<small>' + escHtml(p.gameLabel || p.gameType || '对局') + ' · 同玩 ' + (p.games || 0) + ' 局 · ' + escHtml(result) + '</small>'
+      + '</button>'
+      + relation
+      + '<button type="button" class="btn-outline friend-mini" onclick="openPlayerProfile(\'' + escHtml(p.code) + '\')">名片</button>'
+      + '</div>';
+  }).join('');
+}
 // ============ 好友约战（邀请不占座，接受后由服务端原子安排双人私房） ============
 
 let duelData = { incoming: [], outgoing: [] };
@@ -4916,6 +5159,7 @@ function loadDuels() {
       if (Number.isFinite(data.serverTime)) duelClockOffset = data.serverTime - Date.now();
       renderDuels();
       if (lastFriendsData) renderFriends(lastFriendsData);
+      if (postgameSocialOpponents.length) renderPostgameSocial();
     })
     .catch(() => {
       // 保留最后一次成功结果；到期仍由本地计时隐藏，操作时服务端再次校验。
@@ -4976,8 +5220,9 @@ function renderDuels() {
       element.type = 'button';
       element.textContent = label;
       element.className = primary ? 'btn-outline duel-accept' : 'leave-btn';
-      element.disabled = busy || (action === 'accept' && gameState !== 'LOBBY');
-      element.title = action === 'accept' && gameState !== 'LOBBY' ? '请先返回大厅' : '';
+      const canAccept = gameState === 'LOBBY' || gameState === 'OVER';
+      element.disabled = busy || (action === 'accept' && !canAccept);
+      element.title = action === 'accept' && !canAccept ? '请先结束当前对局' : '';
       element.addEventListener('click', () => respondDuel(invite.id, action));
       actions.appendChild(element);
     };
@@ -5026,8 +5271,8 @@ function challengeFriend(friendId) {
 
 function respondDuel(inviteId, action) {
   if (!guestToken || duelActions.size || !['accept', 'decline', 'cancel'].includes(action)) return;
-  if (action === 'accept' && gameState !== 'LOBBY') {
-    setDuelStatus('请先离开当前房间，再接受约战', true);
+  if (action === 'accept' && gameState !== 'LOBBY' && gameState !== 'OVER') {
+    setDuelStatus('请先结束当前对局，再接受约战', true);
     return;
   }
   const path = '/api/duels/' + encodeURIComponent(inviteId);
@@ -5040,7 +5285,11 @@ async function performDuelAction(key, path, method, body) {
   const timeout = setTimeout(() => controller.abort(), 10000);
   duelActions.add(key);
   renderDuels();
+  if (postgameSocialOpponents.length) renderPostgameSocial();
   if (lastFriendsData) renderFriends(lastFriendsData);
+  const postgameAction = key.startsWith('postgame-');
+  if (postgameAction) setPostgameSocialStatus(method === 'POST' && path.endsWith('/accept')
+    ? '正在为双方开局…' : '正在处理约战…', false);
   setDuelStatus(method === 'POST' && path.endsWith('/accept') ? '正在为双方开局…' : '正在处理…');
   try {
     const response = await fetch(path, {
@@ -5053,15 +5302,21 @@ async function performDuelAction(key, path, method, body) {
     if (token !== guestToken) return;
     if (!response.ok) throw new Error(result.message || '约战操作失败，请稍后重试');
     setDuelStatus(result.message || '已处理');
+    if (postgameAction) setPostgameSocialStatus(result.message || '约战状态已更新', false);
   } catch (error) {
-    if (token === guestToken) setDuelStatus(error.name === 'AbortError'
-      ? '请求超时，正在刷新邀请，请确认当前状态后重试'
-      : (error.message || '连接失败，请稍后重试'), true);
+    if (token === guestToken) {
+      const message = error.name === 'AbortError'
+        ? '请求超时，正在刷新邀请，请确认当前状态后重试'
+        : (error.message || '连接失败，请稍后重试');
+      setDuelStatus(message, true);
+      if (postgameAction) setPostgameSocialStatus(message, true);
+    }
   } finally {
     clearTimeout(timeout);
     duelActions.delete(key);
     if (token === guestToken) {
       renderDuels();
+      if (postgameSocialOpponents.length) renderPostgameSocial();
       loadDuels();
       if (lastFriendsData) renderFriends(lastFriendsData);
     }
@@ -5146,7 +5401,7 @@ function partyGameChanged() {
   const picker = document.getElementById('party-game');
   if (!picker || !picker.value) return;
   selectedGameType = picker.value;
-  buildGameSelector();
+  resetGameLibraryFilters();
   updatePlayerCountSelector();
   refreshRooms();
   renderParty();
@@ -5224,6 +5479,7 @@ function renderFriends(data) {
   if (!listEl || !reqEl) return;
 
   if (codeEl && data.me && data.me.code) codeEl.textContent = data.me.code;
+  if (data.me && data.me.code) myFriendCode = data.me.code;
   if (countEl) countEl.textContent = (data.friends ? data.friends.length : 0) + '/50';
 
   // 待处理申请：收到的可同意/拒绝，发出的可撤回
@@ -5267,7 +5523,9 @@ function renderFriends(data) {
       : '';
     return '<div class="friend-row">'
       + '<span class="friend-dot ' + (f.online ? 'online' : 'offline') + '"></span>'
-      + '<span class="friend-name" title="' + escHtml(f.id) + '">' + escHtml(f.name || '玩家') + '</span>'
+      + (f.code
+        ? '<button type="button" class="friend-name friend-name-btn" title="查看名片" onclick="openPlayerProfile(\'' + escHtml(f.code) + '\')">' + escHtml(f.name || '玩家') + '</button>'
+        : '<span class="friend-name">' + escHtml(f.name || '玩家') + '</span>')
       + partyChip + badge
       + '<span class="friend-room">' + roomLabel + '</span>'
       + '<button class="btn-outline friend-mini" title="私聊" onclick="openFriendChat(\'' + f.id + '\')">💬</button>'
@@ -5415,6 +5673,8 @@ function handleFriendEvent(msg) {
   }
   // 面板立即刷新；人在对局中也不打断（面板在大厅，回大厅自然看到新状态）
   loadFriends();
+  // 若结算卡正开着，好友申请/通过会改变关系标签，立即重取而不等下一次进入结算。
+  refreshPostgameSocialRelations();
   const who = payload.name || '好友';
   const tips = {
     online: '👥 ' + who + ' 上线了',
@@ -5535,6 +5795,140 @@ function handleReportFeedback(msg) {
   if (/举报已提交/.test(text)) {
     setTimeout(closeReport, 1200);
   }
+}
+
+// ============ 玩家举报进度 ============
+
+let myReportsRequestId = 0;
+let myReportsReturnFocus = null;
+
+function openMyReports() {
+  const modal = document.getElementById('my-reports-modal');
+  if (!modal) return;
+  if (!modal.classList.contains('show')) myReportsReturnFocus = document.activeElement;
+  modal.classList.add('show');
+  document.getElementById('my-reports-title')?.focus({ preventScroll: true });
+  loadMyReports();
+}
+
+function closeMyReports() {
+  myReportsRequestId++;
+  const modal = document.getElementById('my-reports-modal');
+  if (modal) modal.classList.remove('show');
+  const returnFocus = myReportsReturnFocus;
+  myReportsReturnFocus = null;
+  if (returnFocus && document.contains(returnFocus) && !returnFocus.disabled
+      && returnFocus.getClientRects().length > 0 && typeof returnFocus.focus === 'function') {
+    returnFocus.focus({ preventScroll: true });
+  }
+}
+
+function trapMyReportsFocus(event) {
+  const modal = document.getElementById('my-reports-modal');
+  if (!modal?.classList.contains('show')) return false;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    closeMyReports();
+    return true;
+  }
+  if (event.key !== 'Tab') return false;
+  const focusable = [...modal.querySelectorAll(
+    'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'
+  )].filter(element => !element.closest('[hidden]') && element.getClientRects().length > 0
+      && getComputedStyle(element).visibility !== 'hidden');
+  if (!focusable.length) {
+    event.preventDefault();
+    document.getElementById('my-reports-title')?.focus({ preventScroll: true });
+    return true;
+  }
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  const activeIndex = focusable.indexOf(document.activeElement);
+  if (activeIndex < 0) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus({ preventScroll: true });
+  } else if (event.shiftKey && activeIndex === 0) {
+    event.preventDefault();
+    last.focus({ preventScroll: true });
+  } else if (!event.shiftKey && activeIndex === focusable.length - 1) {
+    event.preventDefault();
+    first.focus({ preventScroll: true });
+  }
+  return true;
+}
+
+async function loadMyReports() {
+  const status = document.getElementById('my-reports-status');
+  const list = document.getElementById('my-reports-list');
+  const refresh = document.getElementById('my-reports-refresh');
+  if (!status || !list) return;
+  const requestId = ++myReportsRequestId;
+  const token = guestToken;
+  list.textContent = '';
+  if (!token) {
+    status.textContent = '当前身份不可用，请重新进入大厅后再试。';
+    if (refresh) refresh.disabled = false;
+    return;
+  }
+  status.textContent = '正在读取举报记录…';
+  if (refresh) refresh.disabled = true;
+  try {
+    const response = await fetch('/api/moderation/reports/mine?limit=20', {
+      headers: { Authorization: 'Bearer ' + token },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(8000)
+    });
+    let body = null;
+    try { body = await response.json(); } catch (_) {}
+    if (requestId !== myReportsRequestId || token !== guestToken) return;
+    if (response.status === 401) {
+      status.textContent = '身份凭证已失效，请重新进入大厅后刷新。';
+      return;
+    }
+    if (!response.ok || !body || !Array.isArray(body.reports)) {
+      status.textContent = '举报记录暂时无法读取，请稍后重试。';
+      return;
+    }
+    renderMyReports(body);
+  } catch (_) {
+    if (requestId === myReportsRequestId && token === guestToken) {
+      status.textContent = '连接失败或查询超时，请稍后重试。';
+    }
+  } finally {
+    if (requestId === myReportsRequestId && refresh) refresh.disabled = false;
+  }
+}
+
+function renderMyReports(body) {
+  const status = document.getElementById('my-reports-status');
+  const list = document.getElementById('my-reports-list');
+  if (!status || !list) return;
+  const reports = Array.isArray(body?.reports) ? body.reports : [];
+  const pending = reports.filter(report => report && report.handled !== true).length;
+  status.textContent = '最近 ' + reports.length + ' 条 · 待处理 ' + pending + ' 条';
+  const reasonLabels = { abuse: '辱骂 / 人身攻击', spam: '刷屏 / 广告', cheating: '作弊 / 外挂', afk: '挂机 / 恶意拖延', other: '其他' };
+  list.innerHTML = reports.map(report => {
+    if (!report || typeof report !== 'object') return '';
+    const reason = reasonLabels[report.reason] || '其他';
+    const rawTime = report.createdAt;
+    const reportDate = typeof rawTime === 'number' || typeof rawTime === 'string' ? new Date(rawTime) : null;
+    const createdAt = reportDate && Number.isFinite(reportDate.getTime()) ? reportDate.toLocaleString() : '时间未知';
+    const handled = report.handled === true;
+    const note = String(report.handledNote || '').trim();
+    const friendlyNote = note.replace(/^mute\/(\d+)h$/, '禁言 $1 小时')
+      .replace(/^ban\/(\d+)d$/, '封禁 $1 天').replace(/^ban\/forever$/, '永久封禁');
+    const state = handled
+      ? '<span class="my-report-state handled">已处理</span>'
+        + (friendlyNote ? '<div class="my-report-note">处理结果：' + escHtml(friendlyNote) + '</div>' : '')
+      : '<span class="my-report-state pending">待运营核实</span>'
+        + '<div class="my-report-note">运营人员尚未完成核实，之后可刷新查看。</div>';
+    return '<article class="my-report-row">'
+      + '<div class="my-report-head"><strong>' + escHtml(report.targetName || '玩家') + '</strong>'
+      + '<span class="my-report-reason">' + escHtml(reason) + '</span>'
+      + '<time>' + escHtml(createdAt) + '</time></div>'
+      + (report.detail ? '<p class="my-report-detail">' + escHtml(report.detail) + '</p>' : '')
+      + state + '</article>';
+  }).join('') || '<div class="friends-empty my-reports-empty">还没有举报记录。需要反馈同房玩家时，可在对局信息中提交举报。</div>';
 }
 
 // ============ 管理后台（?admin=1 + X-Admin-Token） ============
@@ -5681,8 +6075,8 @@ function loadOps() {
       ['窗口活跃', metrics.activeUsers || 0, '人'],
       ['真人对局', metrics.totalGames || 0, '局'],
       ['计分局', metrics.rankedGames || 0, '局'],
-      ['次日留存', d1, ''],
-      ['7 日留存', d7, '']
+      ['完局后次日回访', d1, ''],
+      ['完局后 7 日回访', d7, '']
     ].map(([label, value, unit]) =>
       '<div class="ops-card"><div class="ops-card-value">' + escHtml(String(value)) + '<small>' + unit + '</small></div>'
       + '<div class="ops-card-label">' + escHtml(label) + '</div></div>').join('');
@@ -5690,6 +6084,7 @@ function loadOps() {
     renderOpsBars('ops-trend', (metrics.trend || []).map(r => ({
       label: String(r.date || '').slice(5), value: r.users || 0, note: (r.games || 0) + ' 局'
     })));
+    renderOpsVisitRetention(body.funnel || {});
     renderOpsBars('ops-games', (metrics.gameTypes || []).map(r => ({
       label: r.gameType, value: r.games, note: (r.share || 0) + '%'
     })));
@@ -5697,10 +6092,70 @@ function loadOps() {
       label: r.slot, value: r.games
     })));
     renderOpsFunnel(body.funnel || {});
+    renderOpsSocial(body.funnel && body.funnel.social);
     const funnelDefinitions = (body.funnel && body.funnel.definitions) || [];
     document.getElementById('ops-definitions').innerHTML = (metrics.definitions || []).concat(funnelDefinitions)
       .map(d => '<div class="ops-definition">· ' + escHtml(d) + '</div>').join('');
   });
+}
+
+/** 社交统计只展示窗口内独立事件数，缺失字段与真实零值分开呈现。 */
+function renderOpsSocial(social) {
+  const el = document.getElementById('ops-social');
+  const note = document.getElementById('ops-social-note');
+  if (!el || !note) return;
+  const available = social != null && typeof social === 'object' && !Array.isArray(social);
+  let missing = false;
+  const cards = [
+    ['roomChatMessages', '房间聊天', '条'],
+    ['duelInvites', '约战邀请', '次'],
+    ['duelStarts', '约战开局', '局']
+  ].map(([key, label, unit]) => {
+    const count = available ? social[key] : undefined;
+    const valid = Number.isSafeInteger(count) && count >= 0;
+    if (!valid) missing = true;
+    const card = document.createElement('div');
+    card.className = 'ops-card';
+    card.dataset.metric = key;
+    const value = document.createElement('div');
+    value.className = 'ops-card-value';
+    value.textContent = valid ? String(count) : '—';
+    const suffix = document.createElement('small');
+    suffix.textContent = unit;
+    value.appendChild(suffix);
+    const title = document.createElement('div');
+    title.className = 'ops-card-label';
+    title.textContent = label;
+    card.append(value, title);
+    return card;
+  });
+  el.replaceChildren(...cards);
+  const definition = '按所选窗口汇总事件次数，非去重人数。约战邀请仅统计服务端成功创建，约战开局仅统计成功开局；邀请与开局可能跨窗口，不能据此计算转化率。仅从本版本上线后采集，旧历史不回填；不保存聊天内容。';
+  note.textContent = !available
+    ? '当前服务未提供社交统计，请更新服务后重试。'
+    : (missing ? '缺少或无效的指标显示 —。' : '') + definition;
+}
+
+/** 大厅回访按每日访客 cohort 展示；未成熟/缺少目标日数据的单元格保留为 —。 */
+function renderOpsVisitRetention(funnel) {
+  const el = document.getElementById('ops-visit-retention');
+  if (!el) return;
+  const rows = funnel.visitRetention || [];
+  if (!rows.length) {
+    el.innerHTML = '<div class="friends-empty">暂无大厅访问数据</div>';
+    return;
+  }
+  const cell = (row, key) => row[key] == null || row[key + 'Returned'] == null
+    ? '—'
+    : escHtml(String(row[key])) + '% <small>' + escHtml(String(row[key + 'Returned']))
+      + '/' + escHtml(String(row.cohortUsers || 0)) + '</small>';
+  el.innerHTML = '<table class="ops-table"><thead><tr><th>访客日期</th><th>大厅访客</th>'
+    + '<th>D1 再次进厅</th><th>D7 再次进厅</th></tr></thead><tbody>'
+    + rows.map(row => '<tr><td>' + escHtml(String(row.cohortDate || '').slice(5)) + '</td>'
+      + '<td>' + (row.cohortUsers == null ? '—' : (row.cohortCapped ? '≥' : '')
+        + escHtml(String(row.cohortUsers))) + '</td>'
+      + '<td>' + cell(row, 'd1') + '</td><td>' + cell(row, 'd7') + '</td></tr>').join('')
+    + '</tbody></table>';
 }
 
 /** 产品漏斗：阶段条 + 入口模式表 + 匹配质量。所有数值来自服务端真实边界事件。 */
@@ -5962,44 +6417,6 @@ function adminDeleteEvent(id) {
     });
 }
 
-function renderBlackjackPanel() {
-  const status = document.getElementById('bj-status');
-  const dealer = document.getElementById('bj-dealer');
-  const dealerCards = document.getElementById('bj-dealer-cards');
-  const playersEl = document.getElementById('bj-players');
-  const logEl = document.getElementById('bj-log');
-  const hitBtn = document.getElementById('bj-hit');
-  const standBtn = document.getElementById('bj-stand');
-  const hint = document.getElementById('bj-hint');
-  if (!status || !playersEl || !rpgView || !rpgView.players) return;
-  const v = rpgView;
-  const me = v.players.find(p => p.side === myStone);
-  const turnPlayer = v.players.find(p => p.side === v.turn);
-  status.textContent = v.over ? '本局结束' : (turnPlayer ? '轮到 ' + turnPlayer.name + ' 行动' : '结算中…');
-  dealer.textContent = v.over ? '庄家 ' + v.dealerTotal + ' 点' : '庄家明牌 ' + v.dealerVisibleTotal + ' 点';
-  const cardHtml = c => c.hidden
-    ? '<div class="bj-card hidden">?</div>'
-    : '<div class="bj-card ' + (c.suit === 1 || c.suit === 2 ? 'red' : '') + '"><span>' + escHtml(c.label) + '</span><small>' + escHtml(c.suitLabel) + '</small></div>';
-  dealerCards.innerHTML = (v.dealer || []).map(cardHtml).join('');
-  playersEl.innerHTML = (v.players || []).map(p => {
-    const cards = (p.cards || []).map(cardHtml).join('');
-    let badge = '';
-    if (p.blackjack) badge = ' · 黑杰克';
-    else if (p.busted) badge = ' · 爆牌';
-    else if (p.stood) badge = ' · 已停牌';
-    const result = v.over && p.result != null ? (p.result > 0 ? ' · 胜' : p.result === 0 ? ' · 平' : ' · 负') : '';
-    return '<div class="bj-player ' + (p.side === myStone ? 'is-you' : '') + ' ' + (p.busted ? 'is-busted' : '') + '">'
-      + '<div class="bj-player-head"><b>' + escHtml(p.name) + '</b><span>' + p.total + ' 点' + badge + result + '</span></div>'
-      + '<div class="bj-hand">' + cards + '</div></div>';
-  }).join('');
-  const myTurn = !v.over && v.turn === myStone && myStone > 0;
-  if (hitBtn) hitBtn.disabled = !myTurn;
-  if (standBtn) standBtn.disabled = !myTurn;
-  if (hint) hint.textContent = v.over ? '' : myTurn ? '要牌可多次，点停牌结束本回合' : '等待其他玩家';
-  logEl.innerHTML = (v.log || []).map(line => '<div>' + escHtml(line) + '</div>').join('');
-  logEl.scrollTop = logEl.scrollHeight;
-}
-
 function loadPlayerProgress() {
   const grid = document.getElementById('achievement-grid');
   if (!grid || !guestToken) return Promise.resolve();
@@ -6086,72 +6503,6 @@ function renderAchievementWall() {
   }).join('');
 }
 
-/** 套牌筛选只属于卡牌对战；切到其他页签时收起并复位，避免隐藏条件继续过滤 */
-function syncRecordDeckFilter() {
-  const box = document.getElementById('recent-deck-filter');
-  if (!box) return;
-  const isCard = selectedLbType === 'CARD';
-  if (!isCard) selectedRecordDeck = '';
-  box.style.display = isCard ? 'flex' : 'none';
-  const select = document.getElementById('recent-deck-select');
-  if (select && select.value !== selectedRecordDeck) select.value = selectedRecordDeck;
-}
-
-function onRecentDeckChange(deck) {
-  selectedRecordDeck = deck || '';
-  loadRecentGames();
-}
-
-/** 加载最近对局列表（不带棋谱，点开才请求详情） */
-function loadRecentGames() {
-  syncRecordDeckFilter();
-  let url = '/api/games?limit=15&gameType=' + encodeURIComponent(selectedLbType);
-  // 服务端先按套牌过滤再 limit；前端不做二次截断，否则会漏掉较旧但匹配的记录
-  if (selectedLbType === 'CARD' && selectedRecordDeck) {
-    url += '&deck=' + encodeURIComponent(selectedRecordDeck);
-  }
-  fetch(url)
-    .then(r => r.json())
-    .then(list => {
-      const el = document.getElementById('recent-games-list');
-      if (!el) return;
-      if (!Array.isArray(list) || list.length === 0) {
-        // 区分「当前游戏没记录」和「当前套牌没记录」，让筛选结果可解释
-        const deckLabel = selectedRecordDeck
-          ? ({ BALANCED: '均衡', AGGRO: '快攻', CONTROL: '控制', CUSTOM: '自定义' }[selectedRecordDeck] || selectedRecordDeck)
-          : '';
-        el.innerHTML = '<div class="record-empty">' + escHtml(gameTypeLabel(selectedLbType))
-          + (deckLabel ? ' · ' + escHtml(deckLabel) + '套牌' : '') + '暂无对局记录</div>';
-        return;
-      }
-      el.innerHTML = list.map(g => {
-        const ps = g.participants || [];
-        const names = ps.map(p => escHtml(p.name) + (p.ai ? '(AI)' : '')).join(' vs ');
-        const winner = g.winnerName ? escHtml(g.winnerName) + ' 胜' : '平局';
-        const tag = g.ranked ? '<span class="record-tag ranked">计分</span>'
-                             : '<span class="record-tag">练习</span>';
-        // 卡牌对局补充双方套牌：记录页看不出「打的是什么流派」时，复盘价值大打折扣
-        const decks = ps.filter(p => p.deckLabel)
-          .map(p => `${escHtml(p.name)} ${escHtml(p.deckLabel)}`).join(' · ');
-        return `<div class="record-row" onclick="openRecordReplay('${g.id}', '${g.gameType}')">
-          <div class="record-row-top">
-            <span class="record-row-name">${names || '—'}</span>
-            <span class="record-row-time">${formatStamp(g.endedAt)}</span>
-          </div>
-          <div class="record-row-bottom">
-            <span>${winner} · ${g.moveCount} 手</span>
-            ${tag}
-          </div>
-          ${decks ? `<div class="record-row-decks">套牌：${decks}</div>` : ''}
-        </div>`;
-      }).join('');
-    })
-    .catch(() => {
-      const el = document.getElementById('recent-games-list');
-      if (el) el.innerHTML = '<div class="record-empty">加载失败</div>';
-    });
-}
-
 /** 打开某局的独立复盘（拉详情棋谱，不影响当前对局棋盘） */
 function openRecordReplay(id, gameType) {
   fetch('/api/games/' + encodeURIComponent(id))
@@ -6160,19 +6511,29 @@ function openRecordReplay(id, gameType) {
       return r.json();
     })
     .then(rec => {
-      rmMoves = rec.moveHistory || [];
+      const storedHistory = rec.moveHistory;
+      const completeEmpty = Array.isArray(storedHistory)
+        && storedHistory.length === 0 && Number.isSafeInteger(rec.moveCount) && rec.moveCount === 0;
+      // An explicitly stored [] is a valid zero-action game (forfeit/leave before
+      // the first move). Missing, null, malformed, or truncated histories remain
+      // unavailable so the UI does not pretend that a partial archive is complete.
+      if (!Array.isArray(storedHistory) || (storedHistory.length === 0 && !completeEmpty)) {
+        alert('该局棋谱未存档（手数过多或已过期）');
+        return;
+      }
+      rmMoves = storedHistory;
       rmEffects = rec.moveEffects || [];
       rmInitialBoard = Array.isArray(rec.initialBoard) ? rec.initialBoard : null;
       rmGameType = rec.gameType || gameType || 'GOMOKU';
       rmPlayerCount = rec.participants?.length || 2;
+      rmTerminalInactiveSides = Array.isArray(rec.terminalInactiveSides)
+        ? [...new Set(rec.terminalInactiveSides.filter(side => Number.isInteger(side) && side > 0 && side <= rmPlayerCount))]
+        : null;
       rmShareId = /^[A-Za-z0-9-]+$/.test(String(id)) ? id : null;
       const shareBtn = document.getElementById('rm-share');
       if (shareBtn) shareBtn.style.display = rmShareId ? '' : 'none';
 
-      if (rmMoves.length === 0) {
-        alert('该局棋谱未存档（手数过多或已过期）');
-        return;
-      }
+      rmReplayEmpty = completeEmpty;
 
       // 标题与副标题
       const title = document.getElementById('rm-title');
@@ -6191,7 +6552,8 @@ function openRecordReplay(id, gameType) {
           .map(p => `${escHtml(p.name)}：${escHtml(p.deckSummary)}`).join('<br>');
         sub.innerHTML = `${formatStamp(rec.endedAt)} · ${rec.moveCount} 手 · ${escHtml(rec.reason || '')}`
           + (lines.length ? '<br>' + lines.join('  ·  ') : '')
-          + (custom ? `<div class="rm-deck-summary">${custom}</div>` : '');
+          + (custom ? `<div class="rm-deck-summary">${custom}</div>` : '')
+          + (completeEmpty ? '<br>本局在首次行动前结束，没有可播放的行动。' : '');
       }
 
       // 画布尺寸按游戏模块设置，避免不同游戏棋盘尺寸串味。
@@ -6204,7 +6566,7 @@ function openRecordReplay(id, gameType) {
       const isHtmlModule = !!(mc && mc.html);
       // 非棋盘玩法没有盘面：隐藏画布、改用文字战报
       if (cvs) cvs.style.display = isHtmlModule ? 'none' : '';
-      if (rpgLogEl) rpgLogEl.style.display = isHtmlModule ? 'block' : 'none';
+      if (rpgLogEl) rpgLogEl.style.display = isHtmlModule && !completeEmpty ? 'block' : 'none';
       if (mc && cvs && !isHtmlModule) {
         const w = mc.canvasWidth ? mc.canvasWidth() : (mc.canvasSize ? mc.canvasSize() : 0);
         const h = mc.canvasHeight ? mc.canvasHeight() : (mc.canvasSize ? mc.canvasSize() : 0);
@@ -6219,6 +6581,9 @@ function openRecordReplay(id, gameType) {
       if (rmTimer) { clearInterval(rmTimer); rmTimer = null; }
       const btn = document.getElementById('rm-play-btn');
       if (btn) btn.textContent = '▶';
+      document.querySelectorAll('.replay-modal-ctrl button, .replay-modal-ctrl input').forEach(control => {
+        control.disabled = completeEmpty;
+      });
 
       const slider = document.getElementById('rm-slider');
       if (slider) {
@@ -6239,6 +6604,7 @@ function closeRecordReplay() {
   if (rmTimer) { clearInterval(rmTimer); rmTimer = null; }
   document.getElementById('replay-modal').classList.remove('show');
   rmShareId = null;
+  rmReplayEmpty = false;
   const shareBtn = document.getElementById('rm-share');
   if (shareBtn) shareBtn.style.display = 'none';
 }
@@ -6260,6 +6626,21 @@ function copyReplayShare() {
 /** 把各玩法的历史编码翻译成可读行动（新玩法不再显示「行动 0」） */
 function replayActionText(type, mv) {
   if (!mv) return '';
+  if (type === 'LIARS_DICE') {
+    if (mv[1] === 0) return '第 ' + mv[2] + ' 轮叫注：至少 ' + mv[3] + ' 个 ' + mv[4] + ' 点';
+    if (mv[1] === 2) return '退出本局，本轮叫注作废；全桌剩 ' + mv[3] + ' 颗骰子';
+    if (mv[1] === 1) {
+      const cups = [];
+      for (let i = 9; i + 1 < mv.length;) {
+        const side = mv[i++], count = mv[i++];
+        if (!Number.isInteger(count) || count < 0 || count > 5 || i + count > mv.length) break;
+        cups.push(side + ' 号：' + mv.slice(i, i + count).join(' / ')); i += count;
+      }
+      return '第 ' + mv[2] + ' 轮开盅质疑 ' + mv[5] + ' 号叫的 ' + mv[3] + ' 个 ' + mv[4] + ' 点'
+        + '，实际 ' + mv[6] + ' 个；' + mv[7] + ' 号失去 1 颗骰子，' + (mv[8] === 0 ? '淘汰' : '剩 ' + mv[8] + ' 颗')
+        + (cups.length ? '。揭晓：' + cups.join('；') : '');
+    }
+  }
   if (type === 'UNO') {
     if (mv[1] === 100) return '摸 ' + (mv[2] || 0) + ' 张牌';
     if (mv[1] === 101) return '喊 UNO';
@@ -6271,7 +6652,7 @@ function replayActionText(type, mv) {
       + (mv[1] < 0 ? '，选择' + (colours[mv[3]] || '未知') + '色' : '')
       + (mv[5] === 1 ? '，最后一张获胜' : mv[2] === 0 ? '，轮转在场玩家手牌' : mv[2] === 7 ? mv[4] > 0 ? '，与 ' + mv[4] + ' 号玩家换手' : '，交换手牌' : '');
   }
-  if (type === 'HIGH_CARD') return mv[1] < 0 ? '退出本局' : '暗选 ' + mv[1] + '（第 ' + mv[2] + ' 轮）';
+  if (type === 'HIGH_CARD') return mv[1] < 0 ? '退出本局' : '暗选 ' + mv[1] + (mv[3] === 1 ? ' ×2 = ' + mv[1] * 2 + '（王牌）' : '') + '（第 ' + mv[2] + ' 轮）';
   if (type === 'DICE_RACE') {
     const names = ['稳健', '冒险', '追击', '收分', '加掷', '护盾加掷'];
     const choice = names[mv[1]] || ('策略 ' + mv[1]);
@@ -6422,7 +6803,9 @@ function rmDraw() {
     last = [mv[0], mv[1]];
   }
 
-  m.draw(c2d, b, { lastMove: last, winLine: null, myStone: 0, currentTurn: 0, hint: false, playerCount: rmPlayerCount, replaying: true });
+  m.draw(c2d, b, { lastMove: last, winLine: null, myStone: 0, currentTurn: 0, hint: false,
+    playerCount: rmPlayerCount, replaying: true,
+    terminalInactiveSides: rmIndex === rmMoves.length ? rmTerminalInactiveSides : null });
 
   const slider = document.getElementById('rm-slider');
   if (slider) slider.value = rmIndex;
@@ -6441,6 +6824,7 @@ function rmSeek(val) {
 }
 
 function rmTogglePlay() {
+  if (rmReplayEmpty) return;
   const btn = document.getElementById('rm-play-btn');
   if (rmPlaying) {
     rmPlaying = false;
@@ -6468,145 +6852,7 @@ function rmTogglePlay() {
 // ============================================================
 // 排行榜（分游戏页签）
 // ============================================================
-function buildLbTabs() {
-  const tabs = document.getElementById('lb-tabs');
-  if (!tabs) return;
-  tabs.innerHTML = '';
-  Object.keys(GameModules).forEach(type => {
-    const btn = document.createElement('button');
-    btn.className = 'lb-tab' + (type === selectedLbType ? ' selected' : '');
-    btn.textContent = GameModules[type].name;
-    btn.onclick = function() {
-      selectedLbType = type;
-      syncRecordDeckFilter();
-      buildLbTabs();
-      loadLeaderboard();
-      // 战绩与对局列表跟着排行榜页签走，保持「当前看的是哪个游戏」一致
-      loadMyStats();
-      loadRecentGames();
-    };
-    tabs.appendChild(btn);
-  });
-}
-
-let leaderboardMode = 'elo'; // elo = 分游戏总榜；weekly = 近 7 天活跃榜；season = 本月赛季段位
-
-/** 三种榜单循环切换：ELO 总榜 → 本周活跃 → 赛季段位 */
-function toggleLeaderboardMode() {
-  leaderboardMode = leaderboardMode === 'elo' ? 'weekly' : (leaderboardMode === 'weekly' ? 'season' : 'elo');
-  const btn = document.getElementById('lb-mode-toggle');
-  if (btn) btn.textContent = leaderboardMode === 'elo' ? '本周活跃' : (leaderboardMode === 'weekly' ? '赛季段位' : 'ELO 总榜');
-  const tabs = document.getElementById('lb-tabs');
-  // 赛季榜是全玩法汇总，与「分游戏页签」无关，故淡化页签
-  if (tabs) tabs.style.opacity = leaderboardMode === 'elo' ? '' : '0.45';
-  const banner = document.getElementById('season-banner');
-  if (banner) banner.hidden = leaderboardMode !== 'season';
-  loadLeaderboard();
-}
-
-function loadLeaderboard() {
-  if (leaderboardMode === 'weekly') {
-    renderWeeklyLeaderboard();
-    return;
-  }
-  if (leaderboardMode === 'season') {
-    renderSeasonLeaderboard();
-    return;
-  }
-  renderEloLeaderboard();
-}
-
-function renderWeeklyLeaderboard() {
-  fetch('/api/leaderboard/weekly?limit=10')
-    .then(r => r.json())
-    .then(list => {
-      const el = document.getElementById('leaderboard-list');
-      if (!el) return;
-      if (!Array.isArray(list) || list.length === 0) {
-        el.textContent = '本周暂无真人活跃数据';
-        return;
-      }
-      el.innerHTML = list.map((item, i) =>
-        `<div class="lb-row">
-          <span class="lb-rank">${i + 1}</span>
-          <span class="lb-name">${escHtml(item.name || '游客')}</span>
-          <span class="lb-elo">${item.wins}胜 / ${item.games}局</span>
-        </div>`
-      ).join('');
-    })
-    .catch(() => {});
-}
-
-function renderEloLeaderboard() {
-  fetch('/api/leaderboard?gameType=' + selectedLbType)
-    .then(r => r.text())
-    .then(jsonStr => {
-      try {
-        const list = JSON.parse(jsonStr);
-        const el = document.getElementById('leaderboard-list');
-        if (!el) return;
-        if (list.length === 0) {
-          el.textContent = '暂无数据';
-          return;
-        }
-        el.innerHTML = list.map((item, i) =>
-          `<div class="lb-row">
-            <span class="lb-rank">${i + 1}</span>
-            <span class="lb-name">${escHtml(item.name)}</span>
-            <span class="lb-elo">${item.elo}</span>
-          </div>`
-        ).join('');
-      } catch(e) {}
-    })
-    .catch(() => {});
-}
-
-function renderSeasonLeaderboard() {
-  const headers = guestToken ? { Authorization: 'Bearer ' + guestToken } : {};
-  fetch('/api/season?limit=10', { headers })
-    .then(r => r.json())
-    .then(s => {
-      const banner = document.getElementById('season-banner');
-      const me = s.me || {};
-      if (banner) {
-        banner.innerHTML = '<div class="season-name">' + escHtml(s.label || '赛季') + '</div>'
-          + '<div class="season-sub">剩余 ' + (s.daysLeft || 0) + ' 天 · 我：'
-          + escHtml(me.tier || '青铜') + ' ' + (me.points || 0) + ' 分</div>'
-          + '<div class="season-bar"><div class="season-bar-fill" style="width:' + (me.tierProgress || 0) + '%"></div></div>'
-          + '<div class="season-titles" id="season-titles"></div>';
-      }
-      // 月度结算固化的称号：长期收藏品，激励玩家每个赛季都回来打
-      if (guestToken) {
-        fetch('/api/season/history?limit=6', { headers })
-          .then(r => r.ok ? r.json() : Promise.reject(new Error('unauthorized')))
-          .then(data => {
-            const box = document.getElementById('season-titles');
-            if (!box) return;
-            const list = data.history || [];
-            if (list.length === 0) { box.innerHTML = '<span class="season-title-empty">赢下赛季，解锁专属称号</span>'; return; }
-            box.innerHTML = '<span class="season-title-label">赛季称号</span>' + list.map(h =>
-              '<span class="season-title-chip">' + escHtml(h.tier || '青铜') + ' · ' + escHtml(h.seasonId || '') + '</span>'
-            ).join('');
-          })
-          .catch(() => {});
-      }
-      const el = document.getElementById('leaderboard-list');
-      if (!el) return;
-      const list = s.leaderboard || [];
-      if (list.length === 0) {
-        el.textContent = '本赛季暂无真人战绩，来抢第一！';
-        return;
-      }
-      el.innerHTML = list.map((item, i) =>
-        `<div class="lb-row">
-          <span class="lb-rank">${i + 1}</span>
-          <span class="lb-name">${escHtml(item.name || '游客')} <span class="lb-tier">${escHtml(item.tier || '')}</span></span>
-          <span class="lb-elo">${item.points} 分</span>
-        </div>`
-      ).join('');
-    })
-    .catch(() => {});
-}
+// Ranking view and request lifecycle live in js/lobby-leaderboard.js.
 
 // ============================================================
 // 初始化
@@ -6664,15 +6910,55 @@ setInterval(function () {
 }, 60000);
 
 
+/** 展示邀请链接上下文；真正是否可加入由服务端房号校验决定。 */
+function renderInviteLanding(code, gameType) {
+  const panel = document.getElementById('invite-landing');
+  if (!panel) return;
+  const game = GameModules[gameType];
+  const label = game ? game.name : (GAME_TYPE_LABEL[gameType] || gameType || '游戏');
+  const gameEl = document.getElementById('invite-game-name');
+  const roomEl = document.getElementById('invite-room-code');
+  if (gameEl) gameEl.textContent = label;
+  if (roomEl) roomEl.textContent = code.replace(/^ROOM-/, '');
+  panel.hidden = false;
+}
+
+function hideInviteLanding() {
+  const panel = document.getElementById('invite-landing');
+  if (panel) panel.hidden = true;
+}
+
+/** 邀请链接下的退出入口：不自动进房，按普通大厅流程继续。 */
+function cancelPendingInvite() {
+  pendingJoinCode = '';
+  pendingInviteContext = null;
+  inviteJoinPending = false;
+  hideInviteLanding();
+  const input = document.getElementById('join-code');
+  if (input) input.value = '';
+  try {
+    const url = new URL(location.href);
+    url.searchParams.delete('room');
+    url.searchParams.delete('game');
+    history.replaceState({}, '', url.pathname + url.search + url.hash);
+  } catch (_) {}
+  setLoginStatus('已取消邀请，将按普通大厅进入');
+}
+
 // 邀请链接：/?room=ABC123 → 预填房号，登录成功后自动进房
 (function () {
   try {
     const params = new URLSearchParams(location.search);
-    const type = params.get('game');
-    if (type && GameModules[type]) selectedGameType = type;
+    const requestedType = params.get('game');
+    if (requestedType && GameModules[requestedType]) {
+      selectedGameType = requestedType;
+      selectedCategory = 'ALL';
+    }
     const code = normalizeRoomCode(params.get('room') || '');
     if (!code) return;
     pendingJoinCode = code;
+    pendingInviteContext = { code: code, gameType: selectedGameType };
+    renderInviteLanding(code, selectedGameType);
     const input = document.getElementById('join-code');
     if (input) input.value = code.replace(/^ROOM-/, '');
   } catch (e) {
@@ -6774,25 +7060,6 @@ function renderUnoPanel() {
   if (hint) hint.textContent = v.pendingDraw ? '+2 / +4 可叠加，也可以接受累计罚摸；有当前颜色的牌时不能出 +4。' : '0 轮转 · 7 换手 · 最后一张直接获胜；剩一张时记得喊 UNO。';
   logEl.innerHTML = (v.log || []).map(line => '<div>' + escHtml(line) + '</div>').join('');
 }
-function renderHighCardPanel() {
-  const panel = document.getElementById('high-card-panel');
-  if (!rpgView) { panel.innerHTML = '<div class="table-intro">♠<h2>比大小</h2><p>2–8 人 · 同时暗选 · 五轮定胜负</p><p>邀请朋友，或添加电脑填满座位。</p></div>'; return; }
-  const view = rpgView;
-  const me = view.players.find(p => p.side === myStone);
-  panel.innerHTML = `<div class="table-heading"><span>THE CARD TABLE</span><h2>比大小 <small>第 ${view.round} / 5 轮</small></h2><p>${view.roundPoints === 2 ? '决胜轮：最大牌得 2 分 · 并列均得分' : '本轮最大牌得 1 分 · 并列均得分'}</p></div>
-    <div class="table-seats">${view.players.map(p => `<div class="table-seat ${p.side === myStone ? 'is-you' : ''} ${p.active ? '' : 'is-out'}"><span>${escHtml(p.name)}</span><strong>${p.score}<small> 分</small></strong><span>${p.streak ? '连击 ' + p.streak : '暂无连击'}</span><span>${!p.active ? '已退出' : p.answered ? '已暗选' : '正在选牌'}</span>${p.lastChoice > 0 ? '<span>上轮 ' + p.lastChoice + (p.lastAce ? ' · 王牌' : '') + '</span>' : ''}</div>`).join('')}</div>
-    <div class="hand-caption">${!me ? '观战中 · 隐藏选择在本轮结束后揭晓' : !me.active ? '你已退出本局，可以继续观战' : me.answered ? '已提交，等待其他玩家' : '选择一张牌，本轮结束后一起揭晓'}</div>
-    <div class="high-card-hand">${(me?.hand || []).map(card => `<button class="number-card" data-card="${card}" ${gameState !== 'PLAYING' || me.answered || !me.active ? 'disabled' : ''} aria-label="出牌 ${card}"><span>♠</span>${card}</button>`).join('')}</div>
-    ${me && me.aceAvailable && gameState === 'PLAYING' && !me.answered ? '<button class="btn-endturn" id="high-card-ace">使用王牌（本局一次，牌值翻倍）</button>' : ''}
-    <div class="table-log">${(view.log || []).map(line => '<p>' + escHtml(line) + '</p>').join('')}</div>`;
-  panel.querySelectorAll('[data-card]').forEach(button => button.onclick = () => send({ type: 'MOVE', action: Number(button.dataset.card) }));
-  const aceButton = panel.querySelector('#high-card-ace');
-  if (aceButton) aceButton.onclick = () => {
-    const card = Number(window.prompt('选择要翻倍的手牌（1-10）：', '10'));
-    if (card >= 1 && card <= 10 && me.hand.includes(card)) send({ type: 'MOVE', action: 100, targetSide: 1, targetIndex: card, moveSeq });
-  };
-}
-
 document.getElementById('player-name').value = readPreference('gomoku_name', '');
 restoreAccount();
 startFriendsPolling();

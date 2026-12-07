@@ -163,6 +163,8 @@ public class FriendController {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("id", identityId);
         entry.put("name", displayName(identityId, null));
+        // 公开好友码：好友列表点名字打开名片，不需要把身份 ID 传给页面。
+        entry.put("code", friends.friendCodeOf(identityId));
         return entry;
     }
 

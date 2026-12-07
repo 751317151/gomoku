@@ -2,15 +2,21 @@ package com.gomoku.game;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
- * 斗地主 AI：只读自己的手牌、底牌与公开桌面牌。
+ * 斗地主 AI：只读自己的手牌、公开底牌与出牌历史。
  *
  * 策略保持可解释：
  * - 叫地主按大牌数量与炸弹估分；
  * - 出牌优先一手走完，其次从最小牌开始拆，尽量不为压单张拆炸弹；
- * - 农民不压队友（除非队友只剩 1 张且自己必须接）。
+ * - 中高档应牌增加拆开对子、三张组或炸弹的成本，点数接近时倾向保留成组牌。
+ * - 中高档通常让农民队友保留牌权；地主紧接行动且剩余张数与桌面相同时尝试用大牌拦截。
+ * - 地主剩四张时，基于自牌与完整公开出牌历史排除不可能炸弹，并优先用最强合法炸弹/火箭防守。
+ * - 困难档自由领出遇敌方报单时，优先普通多张牌，否则领最大自有单张。
  */
 public final class DoudizhuAI implements GameAI {
     static final DoudizhuAI INSTANCE = new DoudizhuAI();
@@ -18,6 +24,7 @@ public final class DoudizhuAI implements GameAI {
 
     @Override
     public MoveCommand decide(GameEngine engine, int side, int difficulty) {
+        LAST_CHOSEN.remove();
         if (!(engine instanceof DoudizhuEngine)) return null;
         DoudizhuEngine game = (DoudizhuEngine) engine;
         if (!game.isAwaitingAction(side)) return null;
@@ -33,35 +40,29 @@ public final class DoudizhuAI implements GameAI {
         List<Integer> all = allIndices(hand.size());
         if (game.canPlay(side, all)) return playCommand(all);
 
-        // 2. 找能压过桌面的最小合法组合；同一轮里农民尽量不压农民队友。
+        // 2. 队友已控牌时可以真正选择过牌，而不是给所有压牌候选加同一个常数。
         boolean teammate = table != null && !isLandlord(game, side)
                 && !isLandlord(game, game.getLastPlaySide());
-        List<List<Integer>> candidates = new ArrayList<>();
-        candidates.addAll(singles(hand));
-        if (table == null || table.kind == DoudizhuRules.Kind.PAIR
-                || table.kind == DoudizhuRules.Kind.STRAIGHT_PAIR
-                || table.kind == DoudizhuRules.Kind.TRIPLE_WITH_PAIR
-                || table.kind == DoudizhuRules.Kind.PLANE_WITH_PAIR
-                || table.kind == DoudizhuRules.Kind.FOUR_WITH_TWO_PAIRS) {
-            candidates.addAll(pairs(hand));
+        boolean cooperate = teammate && difficulty >= 4;
+        // 四张整手炸弹能跨牌型压牌；只按自牌与公开出牌历史判断可能性，不读取地主私牌。
+        boolean landlordNext = cooperate && side % game.getPlayerCount() + 1 == game.getLandlord();
+        int landlordCards = landlordNext ? game.getHandCount(game.getLandlord()) : 0;
+        if (landlordCards == 4 && possibleLandlordBomb(game, hand, table)) {
+            List<Integer> defence = strongestLegalBomb(game, side, hand);
+            if (!defence.isEmpty()) return playCommand(defence);
         }
-        candidates.addAll(triples(hand));
-        candidates.addAll(straights(hand, 5));
-        candidates.addAll(straightPairs(hand));
-        candidates.addAll(bombs(hand));
-        List<List<Integer>> rockets = rocket(hand);
-        candidates.addAll(rockets);
+        // 普通同张数整手威胁继续防守；炸弹桌面若已排除全部更大炸弹，保留队友牌权。
+        boolean blockLandlord = landlordNext && !isBomb(table) && landlordCards == table.size;
+        if (cooperate && !blockLandlord) return MoveCommand.action(DoudizhuEngine.PASS_ACTION);
 
-        // 三带一/三带二：从三张里挑最小的一套，带最小单/对，避免只压三张时漏选。
-        for (List<Integer> triple : triples(hand)) {
-            List<Integer> withSingle = withSingleKicker(hand, triple);
-            if (withSingle != null) candidates.add(withSingle);
-            List<Integer> withPair = withPairKicker(hand, triple);
-            if (withPair != null) candidates.add(withPair);
-        }
+        // 3. 为能压过桌面的合法组合评分；眼前有地主一手走完威胁时提高同型主牌点数。
+        List<List<Integer>> candidates = candidates(hand);
+        int[] handCounts = cardCounts(hand);
+        boolean denySingle = difficulty >= 6 && table == null && opponentHasOneCard(game, side);
 
         List<Integer> best = null;
         int bestScore = Integer.MAX_VALUE;
+        int bestPriority = Integer.MAX_VALUE;
         for (List<Integer> candidate : candidates) {
             if (!game.canPlay(side, candidate)) continue;
             DoudizhuRules.Combo combo = comboOf(hand, candidate);
@@ -70,12 +71,24 @@ public final class DoudizhuAI implements GameAI {
                     && table.kind != DoudizhuRules.Kind.ROCKET && difficulty < 4) {
                 continue; // 低难度不轻易炸
             }
-            int score = combo.value;
+            int score = blockLandlord && combo.kind == table.kind ? -combo.value : combo.value;
+            int priority = 0;
+            if (denySingle) {
+                // 普通多张牌先于单张与炸弹；最大单张仍可能被未知更大单张压过。
+                priority = isBomb(combo) ? 2 : combo.size == 1 ? 1 : 0;
+                if (combo.kind == DoudizhuRules.Kind.SINGLE) score = -combo.value;
+            }
             if (isBomb(combo)) score += 100;
-            if (teammate && difficulty >= 4) score += 60;
+            if (table != null && difficulty >= 4 && !blockLandlord) {
+                score += brokenGroupPenalty(hand, handCounts, candidate);
+            }
             // 优先少拆牌：留下的散牌越少越好，这里用出牌张数做近似。
             score -= candidate.size() * 2;
-            if (score < bestScore) { bestScore = score; best = candidate; }
+            if (priority < bestPriority || (priority == bestPriority && score < bestScore)) {
+                bestPriority = priority;
+                bestScore = score;
+                best = candidate;
+            }
         }
         if (best == null) return MoveCommand.action(DoudizhuEngine.PASS_ACTION);
         return playCommand(best);
@@ -135,8 +148,41 @@ public final class DoudizhuAI implements GameAI {
         return game.getLandlord() == side;
     }
 
+    private static boolean opponentHasOneCard(DoudizhuEngine game, int side) {
+        for (int other = 1; other <= game.getPlayerCount(); other++) {
+            if (isLandlord(game, side) != isLandlord(game, other) && game.getHandCount(other) == 1) return true;
+        }
+        return false;
+    }
+
     private static boolean isBomb(DoudizhuRules.Combo combo) {
         return combo.kind == DoudizhuRules.Kind.BOMB || combo.kind == DoudizhuRules.Kind.ROCKET;
+    }
+
+    private static boolean possibleLandlordBomb(DoudizhuEngine game, List<Integer> hand,
+                                                 DoudizhuRules.Combo table) {
+        int[] known = cardCounts(hand);
+        Map<String, Integer> remaining = game.remainingByRank();
+        for (int rank = 3; rank <= 15; rank++) {
+            if (known[rank] == 0 && remaining.get(DoudizhuEngine.cardLabel(rank)) == 4 && DoudizhuRules.beats(
+                    new DoudizhuRules.Combo(DoudizhuRules.Kind.BOMB, rank, 4), table)) return true;
+        }
+        return false;
+    }
+
+    private static List<Integer> strongestLegalBomb(DoudizhuEngine game, int side, List<Integer> hand) {
+        List<List<Integer>> choices = new ArrayList<>(bombs(hand));
+        choices.addAll(rocket(hand));
+        List<Integer> best = Collections.emptyList();
+        DoudizhuRules.Combo strongest = null;
+        for (List<Integer> indices : choices) {
+            DoudizhuRules.Combo combo = comboOf(hand, indices);
+            if (game.canPlay(side, indices) && DoudizhuRules.beats(combo, strongest)) {
+                best = indices;
+                strongest = combo;
+            }
+        }
+        return best;
     }
 
     private static DoudizhuRules.Combo comboOf(List<Integer> hand, List<Integer> indices) {
@@ -207,68 +253,155 @@ public final class DoudizhuAI implements GameAI {
         return small >= 0 && big >= 0 ? List.of(List.of(small, big)) : Collections.emptyList();
     }
 
-    private static List<Integer> withSingleKicker(List<Integer> hand, List<Integer> triple) {
-        for (int i = 0; i < hand.size(); i++) {
-            if (triple.contains(i) || hand.get(i) >= 15) continue;
-            List<Integer> result = new ArrayList<>(triple);
-            result.add(i);
-            return result;
-        }
-        return null;
-    }
+    private static List<List<Integer>> candidates(List<Integer> hand) {
+        Set<List<Integer>> result = new LinkedHashSet<>();
+        List<List<Integer>> singles = singles(hand);
+        List<List<Integer>> pairs = pairs(hand);
+        List<List<Integer>> triples = triples(hand);
+        result.addAll(singles);
+        result.addAll(pairs);
+        result.addAll(triples);
+        result.addAll(bombs(hand));
+        result.addAll(rocket(hand));
 
-    private static List<Integer> withPairKicker(List<Integer> hand, List<Integer> triple) {
-        for (int i = 0; i < hand.size(); i++) {
-            if (triple.contains(i)) continue;
-            for (int j = i + 1; j < hand.size(); j++) {
-                if (triple.contains(j)) continue;
-                if (hand.get(i).equals(hand.get(j)) && hand.get(i) < 15) {
-                    List<Integer> result = new ArrayList<>(triple);
-                    result.add(i);
-                    result.add(j);
-                    return result;
-                }
+        // 带牌可以来自 2 和王；穷举可用踢脚，避免先遇到炸弹余张就错过合法牌。
+        for (List<Integer> triple : triples) {
+            for (int index = 0; index < hand.size(); index++) {
+                if (!triple.contains(index)) result.add(combine(triple, List.of(index)));
+            }
+            for (List<Integer> pair : pairs) {
+                if (Collections.disjoint(triple, pair)) result.add(combine(triple, pair));
             }
         }
-        return null;
+
+        addStraights(hand, result);
+        addStraightPairs(hand, result);
+        addPlanes(hand, result);
+        addFourWithWings(hand, result);
+        return new ArrayList<>(result);
     }
 
-    private static List<List<Integer>> straights(List<Integer> hand, int min) {
-        List<List<Integer>> result = new ArrayList<>();
-        for (int start = 3; start <= 14 - min + 1; start++) {
-            List<Integer> picked = new ArrayList<>();
-            boolean ok = true;
-            for (int value = start; value < start + min; value++) {
-                int index = firstIndex(hand, value, picked);
-                if (index < 0) { ok = false; break; }
-                picked.add(index);
+    private static void addStraights(List<Integer> hand, Set<List<Integer>> result) {
+        for (int start = 3; start <= 14; start++) {
+            List<Integer> run = new ArrayList<>();
+            for (int end = start; end <= 14; end++) {
+                int index = firstIndex(hand, end, run);
+                if (index < 0) break;
+                run.add(index);
+                if (run.size() >= 5) result.add(new ArrayList<>(run));
             }
-            if (ok) result.add(picked);
         }
+    }
+
+    private static void addStraightPairs(List<Integer> hand, Set<List<Integer>> result) {
+        for (int start = 3; start <= 14; start++) {
+            List<Integer> run = new ArrayList<>();
+            for (int end = start; end <= 14; end++) {
+                int first = firstIndex(hand, end, run);
+                int second = first < 0 ? -1 : firstIndex(hand, end, withIndex(run, first));
+                if (first < 0 || second < 0) break;
+                run.add(first);
+                run.add(second);
+                if (run.size() >= 6) result.add(new ArrayList<>(run));
+            }
+        }
+    }
+
+    private static void addPlanes(List<Integer> hand, Set<List<Integer>> result) {
+        for (int start = 3; start <= 14; start++) {
+            List<Integer> core = new ArrayList<>();
+            for (int end = start; end <= 14; end++) {
+                List<Integer> triple = firstIndices(hand, end, 3);
+                if (triple.isEmpty()) break;
+                core.addAll(triple);
+                int length = end - start + 1;
+                if (length < 2) continue;
+                result.add(new ArrayList<>(core));
+
+                List<Integer> remaining = remainingIndices(hand.size(), core);
+                addAttachedCombinations(remaining, core, length, result);
+                addAttachedCombinations(remaining, core, length * 2, result);
+            }
+        }
+    }
+
+    private static void addFourWithWings(List<Integer> hand, Set<List<Integer>> result) {
+        for (int value = 3; value <= 15; value++) {
+            List<Integer> core = firstIndices(hand, value, 4);
+            if (core.isEmpty()) continue;
+            List<Integer> remaining = remainingIndices(hand.size(), core);
+            addAttachedCombinations(remaining, core, 2, result);
+            addAttachedCombinations(remaining, core, 4, result);
+        }
+    }
+
+    private static void addAttachedCombinations(List<Integer> available, List<Integer> core, int count,
+                                                Set<List<Integer>> result) {
+        List<List<Integer>> wings = new ArrayList<>();
+        chooseIndices(available, count, 0, new ArrayList<>(), wings);
+        for (List<Integer> wing : wings) result.add(combine(core, wing));
+    }
+
+    private static void chooseIndices(List<Integer> available, int count, int start, List<Integer> chosen,
+                                      List<List<Integer>> result) {
+        if (count == 0) {
+            result.add(new ArrayList<>(chosen));
+            return;
+        }
+        for (int i = start; i <= available.size() - count; i++) {
+            chosen.add(available.get(i));
+            chooseIndices(available, count - 1, i + 1, chosen, result);
+            chosen.remove(chosen.size() - 1);
+        }
+    }
+
+    private static List<Integer> firstIndices(List<Integer> hand, int value, int count) {
+        List<Integer> result = new ArrayList<>();
+        for (int i = 0; i < hand.size() && result.size() < count; i++) {
+            if (hand.get(i) == value) result.add(i);
+        }
+        return result.size() == count ? result : Collections.emptyList();
+    }
+
+    private static List<Integer> remainingIndices(int size, List<Integer> excluded) {
+        List<Integer> result = new ArrayList<>();
+        for (int i = 0; i < size; i++) if (!excluded.contains(i)) result.add(i);
         return result;
     }
 
-    private static List<List<Integer>> straightPairs(List<Integer> hand) {
-        List<List<Integer>> result = new ArrayList<>();
-        for (int start = 3; start <= 12; start++) {
-            List<Integer> picked = new ArrayList<>();
-            boolean ok = true;
-            for (int value = start; value < start + 3; value++) {
-                int a = firstIndex(hand, value, picked);
-                int b = a < 0 ? -1 : firstIndex(hand, value, append(picked, a));
-                if (a < 0 || b < 0) { ok = false; break; }
-                picked.add(a);
-                picked.add(b);
-            }
-            if (ok) result.add(picked);
-        }
+    private static List<Integer> combine(List<Integer> first, List<Integer> second) {
+        List<Integer> result = new ArrayList<>(first);
+        result.addAll(second);
         return result;
     }
 
-    private static List<Integer> append(List<Integer> source, int value) {
-        List<Integer> copy = new ArrayList<>(source);
-        copy.add(value);
-        return copy;
+    private static List<Integer> withIndex(List<Integer> source, int value) {
+        List<Integer> result = new ArrayList<>(source);
+        result.add(value);
+        return result;
+    }
+
+    private static int[] cardCounts(List<Integer> hand) {
+        int[] counts = new int[18];
+        for (int card : hand) counts[card]++;
+        return counts;
+    }
+
+    /** Penalize a normal/hard response that consumes only part of a pair, triple, or bomb. */
+    private static int brokenGroupPenalty(List<Integer> hand, int[] handCounts, List<Integer> candidate) {
+        int[] playedCounts = new int[handCounts.length];
+        for (int index : candidate) playedCounts[hand.get(index)]++;
+
+        int penalty = 0;
+        for (int card = 3; card <= 17; card++) {
+            int held = handCounts[card];
+            int played = playedCounts[card];
+            if (played == 0 || played == held) continue;
+            if (held == 2) penalty += 2;
+            else if (held == 3) penalty += 4;
+            else if (held >= 4) penalty += 8;
+        }
+        return penalty;
     }
 
     private static int firstIndex(List<Integer> hand, int value, List<Integer> used) {

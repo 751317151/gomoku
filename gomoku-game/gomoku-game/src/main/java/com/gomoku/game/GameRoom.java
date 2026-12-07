@@ -73,6 +73,9 @@ public class GameRoom {
     private final GameEngine engine;
     private final CopyOnWriteArrayList<Player> players;
     private final CopyOnWriteArrayList<Player> spectators;
+    /** 房间短聊天上下文：有界、仅内存，重连/观战时随房间快照恢复。 */
+    private static final int MAX_CHAT_HISTORY = 40;
+    private final CopyOnWriteArrayList<Map<String, String>> chatHistory;
     private final ChannelGroup channelGroup;
     private final ReadWriteLock lock = new ReentrantReadWriteLock();
 
@@ -125,6 +128,8 @@ public class GameRoom {
     private EventService eventService;
     /** 队伍标识查询（座位徽标）；未注入时为 null，房间照常工作 */
     private PartyService partyService;
+    /** 公开好友码（座位名片入口）；未注入时座位不显示名片按钮 */
+    private FriendService friendService;
     /** 房间管理器回调（开局/终局/再来一局）；未注入时不影响对局 */
     private RoomManager roomManager;
     /** 上一局实际参与者；只有原班人马再开才叫「再来一局」 */
@@ -158,6 +163,7 @@ public class GameRoom {
         this.channelGroup = new DefaultChannelGroup("room-" + roomId, GlobalEventExecutor.INSTANCE);
         this.players = new CopyOnWriteArrayList<>();
         this.spectators = new CopyOnWriteArrayList<>();
+        this.chatHistory = new CopyOnWriteArrayList<>();
         this.state = State.WAITING;
         this.roundCount = 0;
         this.lastActivityTime = System.currentTimeMillis();
@@ -189,6 +195,8 @@ public class GameRoom {
             case QUIZ:     return new QuizBattleEngine();
             case DICE_RACE:return new DiceRaceEngine();
             case GEM_AUCTION:return new GemAuctionEngine();
+            case LIARS_DICE:return new LiarsDiceEngine();
+            case BATTLESHIP: return new BattleshipEngine();
             case GOMOKU:
             default:       return new GomokuBoard();
         }
@@ -217,6 +225,8 @@ public class GameRoom {
             case QUIZ:     return QuizAI.INSTANCE;
             case DICE_RACE:return DiceRaceAI.INSTANCE;
             case GEM_AUCTION:return GemAuctionAI.INSTANCE;
+            case LIARS_DICE:return LiarsDiceAI.INSTANCE;
+            case BATTLESHIP: return BattleshipAI.INSTANCE;
             case GOMOKU:
             default:       return GomokuAIAdapter.INSTANCE;
         }
@@ -237,6 +247,8 @@ public class GameRoom {
     public void setEventService(EventService eventService) {
         this.eventService = eventService;
     }
+
+    public void setFriendService(FriendService friendService) { this.friendService = friendService; }
 
     public void setPartyService(PartyService partyService) {
         this.partyService = partyService;
@@ -485,6 +497,10 @@ public class GameRoom {
         totalTimeLeft = new int[targetPlayers];
         Arrays.fill(totalTimeLeft, engine.getTotalTimeSeconds());
         resetActionClocks();
+        // 首份开局快照就带上离线座位的真实宽限时间，而不是等下一个秒钟节拍。
+        for (Player p : players) {
+            if (!p.isAi() && !p.isConnected()) scheduleForfeit(p);
+        }
 
         for (Player p : players) {
             GameMessage msg = new GameMessage(GameMessage.Type.GAME_START);
@@ -510,13 +526,14 @@ public class GameRoom {
         broadcastRoomInfo();
         logger.info("[AUDIT] game_start roomId={} gameType={} round={}", roomId, gameType, roundCount);
 
+        // 全桌起手黑杰克时 reset 已完成庄家结算，无需等待不存在的行动者。
+        if (engine.isOver()) {
+            endGameByEngine();
+            return;
+        }
+
         // 启动计时器（AI 回合也启动但不超时判负）
         startTurnTimer();
-
-        // 已断线的人类玩家立即进入重连宽限倒计时（AI 无连接，不参与判定）
-        for (Player p : players) {
-            if (!p.isAi() && !p.isConnected()) scheduleForfeit(p);
-        }
 
         triggerAIMove();
     }
@@ -590,7 +607,11 @@ public class GameRoom {
             moveEffectsHistory.add(new ArrayList<>(engine.getLastMoveEffects()));
             refreshActionClocks(previousRound, engine.autoEndsTurn() || previousTurn != engine.getCurrentTurn());
 
-            broadcastMove(player, command.getRow(), command.getCol(), false);
+            boolean hiddenDeployment = gameType == GameType.BATTLESHIP
+                    && command.hasAction() && command.getAction() == BattleshipEngine.PLACE_ACTION;
+            // 部署格不仅不能出现在视图里，也不能从 GAME_MOVE 公共坐标头推断。
+            broadcastMove(player, hiddenDeployment ? -1 : command.getRow(),
+                    hiddenDeployment ? -1 : command.getCol(), false);
 
             logger.info("[AUDIT] move roomId={} gameType={} playerId={} cmd={} side={} seq={}",
                     roomId, gameType, player.getId(), command, player.getStone(), engine.getMoveSeq());
@@ -789,7 +810,7 @@ public class GameRoom {
      * 结算原因由服务端区分，客户端不能仅凭胜负猜测是五连、认输还是超时。
      * 保留原有 reason 文案供存档/日志使用，另下发稳定的机器可读枚举。
      */
-    private enum FinishReason {
+    enum FinishReason {
         NORMAL, SURRENDER, TIMEOUT, DISCONNECT, LEFT, DRAW
     }
 
@@ -913,7 +934,7 @@ public class GameRoom {
                 if (state != State.PLAYING) break;
                 String reason = totalTimeLeft[player.getStone() - 1] == 0
                         ? player.getName() + " 总时间耗尽" : player.getName() + " 步时超时";
-                handleForfeit(player, reason);
+                handleForfeit(player, FinishReason.TIMEOUT, reason);
             }
         } finally { lock.writeLock().unlock(); }
     }
@@ -949,7 +970,33 @@ public class GameRoom {
         }
         timerData.put("awaitingSides", awaitingSides);
         timerData.put("currentTurn", engine.getCurrentTurn());
+        timerData.put("connectionState", buildConnectionState());
         return timerData;
+    }
+
+    private ConnectionStateDto buildConnectionState() {
+        ConnectionStateDto snapshot = new ConnectionStateDto();
+        snapshot.setServerTime(System.currentTimeMillis());
+        List<ConnectionStateDto.Seat> seats = new ArrayList<>();
+        for (Player player : players) {
+            if (departed.contains(player.getId())) continue;
+            Long disconnectedAt = playerDisconnectAt.get(player.getId());
+            boolean connected = player.isAi() || (player.isConnected() && disconnectedAt == null);
+            Long deadline = null;
+            ScheduledFuture<?> pending = forfeitFutures.get(player.getId());
+            if (!connected && state == State.PLAYING && canAwaitReconnect(player)
+                    && disconnectedAt != null && pending != null && !pending.isDone() && !pending.isCancelled()) {
+                deadline = disconnectedAt + TimeUnit.SECONDS.toMillis(DISCONNECT_GRACE_SECONDS);
+            }
+            seats.add(new ConnectionStateDto.Seat(player.getId(), player.getStone(), connected, deadline));
+        }
+        snapshot.setSeats(seats);
+        return snapshot;
+    }
+
+    private boolean canAwaitReconnect(Player player) {
+        return !player.isAi() && players.contains(player) && !departed.contains(player.getId())
+                && !forfeited.contains(player.getId()) && engine.isActive(player.getStone());
     }
 
     // ============ 广播 ============
@@ -966,6 +1013,7 @@ public class GameRoom {
 
         Map<String, Object> common = new LinkedHashMap<>();
         common.put("turn", engine.getCurrentTurn());
+        common.put("moveCount", engine.getMoveCount());
         common.put("pass", isPass);
         common.put("effects", engine.getLastMoveEffects());
         common.put("timers", buildTimerData());
@@ -1015,6 +1063,7 @@ public class GameRoom {
         msg.setRoomId(roomId);
         if (about != null) msg.setPlayerId(about.getId());
         msg.setMessage(text);
+        msg.setData(gson.toJson(buildConnectionState()));
         broadcastMessage(gson.toJson(msg));
     }
 
@@ -1068,18 +1117,19 @@ public class GameRoom {
         // 此时必须保留调用方已经写入的结束原因，否则结算与记录会把
         // 对手退出误报为正常完赛；只有从未设置过原因时才落到 NORMAL/DRAW。
         if (finishReason == FinishReason.NORMAL) {
-            finishReason = winnerSide == null ? FinishReason.DRAW : FinishReason.NORMAL;
+            finishReason = winnerSide == null && !hasDealerLosses() ? FinishReason.DRAW : FinishReason.NORMAL;
         }
         endGame(winnerPlayer, reason, winLine);
     }
 
     private void endGame(Player winnerPlayer, String reason, int[][] winLine) {
         FinishReason resolvedReason = finishReason;
-        if (winnerPlayer == null && resolvedReason == FinishReason.NORMAL) {
+        if (winnerPlayer == null && resolvedReason == FinishReason.NORMAL && !hasDealerLosses()) {
             resolvedReason = FinishReason.DRAW;
         }
         cancelTurnTimer();
         cancelForfeits();
+        playerDisconnectAt.clear();
         state = State.FINISHED;
         this.winner = winnerPlayer;
         touchActivity();
@@ -1097,7 +1147,8 @@ public class GameRoom {
                 : java.util.Collections.emptyList();
         for (Player p : players) {
             if (winningSides.contains(p.getStone())) p.addWin();
-            else if (!winningSides.isEmpty() && !drawingSides.contains(p.getStone())) p.addLoss();
+            else if ((!winningSides.isEmpty() || gameType == GameType.BLACKJACK && engine.isOver())
+                    && !drawingSides.contains(p.getStone())) p.addLoss();
         }
 
         // 纯运气类玩法（比大小 / 21 点）不进入双人 ELO，避免随机性污染竞技分。
@@ -1158,6 +1209,12 @@ public class GameRoom {
         // 对局记录（用于回放）
         dataMap.put("moveHistory", engine.getMoveHistory());
         dataMap.put("moveEffects", moveEffectsHistory);
+        // 隐藏信息玩法只在 GAME_OVER 对所有人开放最终视图；普通 MOVE / SYNC 仍按座位裁剪。
+        // 点格棋也在退出可直接终局时提供最终公开视图，避免结算页沿用最后一手前的席位状态。
+        if (gameType == GameType.BATTLESHIP || gameType == GameType.BLACKJACK
+                || gameType == GameType.DOTS_BOXES || gameType == GameType.FLIGHT_CHESS) {
+            dataMap.put("view", engine.getViewState(0));
+        }
         // 随机开局玩法必须把开局盘面带给客户端，否则结算页/独立复盘只能从空盘开始。
         if (initialBoardSnapshot != null) {
             dataMap.put("initialBoard", copyBoard(initialBoardSnapshot));
@@ -1210,6 +1267,11 @@ public class GameRoom {
                 gameType, winnerPlayer != null ? winnerPlayer.getId() : "draw", reason, eloChange);
     }
 
+    private boolean hasDealerLosses() {
+        return gameType == GameType.BLACKJACK && engine.isOver()
+                && engine.getDrawingSides().size() < targetPlayers;
+    }
+
     /**
      * 把本局写入对局记录（异步）。AI 局也会存档以便复盘，但标记 ranked=false 且不计 ELO。
      */
@@ -1248,7 +1310,8 @@ public class GameRoom {
                         : java.util.Collections.singletonList(winnerPlayer.getStone());
                 java.util.List<Integer> draws = engine.isOver() ? engine.getDrawingSides()
                         : java.util.Collections.emptyList();
-                if (wins.isEmpty() || draws.contains(p.getStone())) result = "DRAW";
+                if (draws.contains(p.getStone()) || wins.isEmpty()
+                        && !(gameType == GameType.BLACKJACK && engine.isOver())) result = "DRAW";
                 else result = wins.contains(p.getStone()) ? "WIN" : "LOSE";
 
                 int before = eloBefore.getOrDefault(p.getId(), p.getElo());
@@ -1277,6 +1340,15 @@ public class GameRoom {
                 effects.add(new ArrayList<>(e));
             }
             record.setMoveEffects(effects);
+
+            // 多人棋盘回放需叠加终局离场席位；不把完整 view（可能含私有信息）写入公开存档。
+            if (gameType == GameType.DOTS_BOXES || gameType == GameType.FLIGHT_CHESS) {
+                List<Integer> terminalInactiveSides = new ArrayList<>();
+                for (Player player : players) {
+                    if (!engine.isActive(player.getStone())) terminalInactiveSides.add(player.getStone());
+                }
+                if (!terminalInactiveSides.isEmpty()) record.setTerminalInactiveSides(terminalInactiveSides);
+            }
 
             recordService.saveAsync(record);
             logger.info("[AUDIT] game_archived roomId={} recordId={} ranked={} moves={}",
@@ -1330,8 +1402,7 @@ public class GameRoom {
             if (!canSurrender()) return;
             Player found = findPlayerById(player.getId());
             if (found == null) return;
-            finishReason = FinishReason.SURRENDER;
-            handleForfeit(found, player.getName() + " 认输");
+            handleForfeit(found, FinishReason.SURRENDER, player.getName() + " 认输");
         } finally {
             lock.writeLock().unlock();
         }
@@ -1446,14 +1517,30 @@ public class GameRoom {
         broadcastMessage(gson.toJson(msg));
     }
 
-    public void handleChat(Player player, String message) {
-        if (!player.canSendChat()) return;
-        GameMessage msg = new GameMessage(GameMessage.Type.GAME_CHAT);
-        msg.setRoomId(roomId);
-        msg.setPlayerId(player.getId());
-        msg.setPlayerName(player.getName());
-        msg.setMessage(message);
-        broadcastMessage(gson.toJson(msg));
+    /** 返回是否实际接受了消息；指标只能记录通过成员与限流检查的聊天。 */
+    public boolean handleChat(Player player, String message) {
+        lock.writeLock().lock();
+        try {
+            if (player == null || message == null || message.isEmpty()) return false;
+            if ((!players.contains(player) && !spectators.contains(player))
+                    || departed.contains(player.getId()) || !player.isConnected()) return false;
+            if (!player.canSendChat()) return false;
+            Map<String, String> entry = new LinkedHashMap<>();
+            entry.put("playerId", player.getId());
+            entry.put("playerName", player.getName());
+            entry.put("message", message);
+            chatHistory.add(entry);
+            while (chatHistory.size() > MAX_CHAT_HISTORY) chatHistory.remove(0);
+            GameMessage msg = new GameMessage(GameMessage.Type.GAME_CHAT);
+            msg.setRoomId(roomId);
+            msg.setPlayerId(player.getId());
+            msg.setPlayerName(player.getName());
+            msg.setMessage(message);
+            broadcastMessage(gson.toJson(msg));
+            return true;
+        } finally {
+            lock.writeLock().unlock();
+        }
     }
 
     // ============ 断线 / 离开 ============
@@ -1475,14 +1562,15 @@ public class GameRoom {
             }
             if (!players.contains(player)) return;
 
-            playerDisconnectAt.put(player.getId(), System.currentTimeMillis());
-            broadcastPlayerStatus(player.getName() + " 连接断开，" + DISCONNECT_GRACE_SECONDS + " 秒内未重连将判负", player);
+            playerDisconnectAt.putIfAbsent(player.getId(), System.currentTimeMillis());
+            boolean grace = state == State.PLAYING && canAwaitReconnect(player);
+            if (grace) scheduleForfeit(player);
+            String detail = grace ? "，重连宽限最多" + DISCONNECT_GRACE_SECONDS
+                    + "秒，棋钟继续，可能先超时" : "";
+            broadcastPlayerStatus(player.getName() + " 连接断开" + detail, player);
             logger.info("[AUDIT] player_disconnect roomId={} playerId={} grace={}s",
                     roomId, player.getId(), DISCONNECT_GRACE_SECONDS);
 
-            if (state == State.PLAYING) {
-                scheduleForfeit(player);
-            }
         } finally {
             lock.writeLock().unlock();
         }
@@ -1492,20 +1580,24 @@ public class GameRoom {
      * 断线判负倒计时（宽限期内重连会取消）
      */
     private void scheduleForfeit(Player player) {
+        if (state != State.PLAYING || !canAwaitReconnect(player)) return;
         ScheduledFuture<?> existing = forfeitFutures.get(player.getId());
         if (existing != null && !existing.isDone()) return;
+        long disconnectedAt = playerDisconnectAt.computeIfAbsent(player.getId(), key -> System.currentTimeMillis());
+        long delay = Math.max(0L, disconnectedAt + TimeUnit.SECONDS.toMillis(DISCONNECT_GRACE_SECONDS)
+                - System.currentTimeMillis());
 
         ScheduledFuture<?> future = aiExecutor.schedule(() -> {
             lock.writeLock().lock();
             try {
                 forfeitFutures.remove(player.getId());
-                if (state != State.PLAYING || !players.contains(player)) return;
+                if (state != State.PLAYING || !canAwaitReconnect(player)) return;
                 if (player.isConnected()) return; // 已重连
-                handleForfeit(player, player.getName() + " 断线超时");
+                handleForfeit(player, FinishReason.TIMEOUT, player.getName() + " 断线超时");
             } finally {
                 lock.writeLock().unlock();
             }
-        }, DISCONNECT_GRACE_SECONDS, TimeUnit.SECONDS);
+        }, delay, TimeUnit.MILLISECONDS);
         forfeitFutures.put(player.getId(), future);
     }
 
@@ -1545,19 +1637,22 @@ public class GameRoom {
                 if (players.stream().noneMatch(p -> !p.isAi())) {
                     players.clear();
                 }
-                for (int i = 0; i < players.size(); i++) players.get(i).setStone(i + 1);
+                // 终局引擎、缓存 GAME_OVER 与棋谱都使用原席位。保留编号直到
+                // 下一局 startGame 重新分配，避免有人离场后重连对应到别人的结果。
                 touchActivity();
                 broadcastRoomInfo();
                 logger.info("[AUDIT] player_leave_finished roomId={} playerId={}", roomId, player.getId());
                 return;
             }
             if (state == State.PLAYING) {
-                handleForfeit(player, player.getName() + " 离开房间");
+                handleForfeit(player, FinishReason.LEFT, player.getName() + " 离开房间");
                 // 全部真人已显式离场时停止剩余电脑局，避免后台继续排 AI 与计时任务。
                 if (state == State.PLAYING && players.stream().noneMatch(p -> !p.isAi() && !departed.contains(p.getId()))) {
                     for (Player remaining : new ArrayList<>(players)) {
                         if (state != State.PLAYING) break;
-                        if (remaining.isAi()) handleForfeit(remaining, "真人已全部离开");
+                        if (remaining.isAi()) {
+                            handleForfeit(remaining, FinishReason.LEFT, "真人已全部离开");
+                        }
                     }
                 }
                 if (!players.contains(player)) return; // 终局清理可能已移除该历史席位。
@@ -1606,24 +1701,33 @@ public class GameRoom {
         forfeitFutures.clear();
     }
 
-    private void handleForfeit(Player player, String reason) {
+    private void handleForfeit(Player player, FinishReason forfeitReason, String reason) {
+        if (!engine.isActive(player.getStone())) return;
         if (!forfeited.add(player.getId())) return;
-        if (reason.contains("认输")) finishReason = FinishReason.SURRENDER;
-        else if (reason.contains("超时") || reason.contains("时间耗尽")) finishReason = FinishReason.TIMEOUT;
-        else if (reason.contains("断线")) finishReason = FinishReason.DISCONNECT;
-        else if (reason.contains("离开")) finishReason = FinishReason.LEFT;
+        cancelForfeit(player.getId());
+        playerDisconnectAt.remove(player.getId());
+        finishReason = forfeitReason;
         int previousRound = engine.getActionRound();
+        int previousTurn = engine.getCurrentTurn();
         if (engine.forfeit(player.getStone())) {
-            if (engine.isOver()) endGameByEngine();
-            else {
-                currentPlayer = findPlayerByStone(engine.getCurrentTurn());
-                refreshActionClocks(previousRound, true);
-                // forfeit 也可能给引擎追加一手（如多人淘汰记录），与手数保持逐手对齐。
-                if (moveEffectsHistory.size() < engine.getMoveCount()) {
-                    while (moveEffectsHistory.size() < engine.getMoveCount()) {
-                        moveEffectsHistory.add(new ArrayList<>(engine.getLastMoveEffects()));
-                    }
+            // 淘汰引擎可以把退出记入棋谱；终局与继续分支都必须同步补齐效果。
+            while (moveEffectsHistory.size() < engine.getMoveCount()) {
+                moveEffectsHistory.add(new ArrayList<>(engine.getLastMoveEffects()));
+            }
+            if (engine.isOver()) {
+                // 退出也会产生终局局面，先按各自视角同步最终状态，再展示结算。
+                if (engine instanceof LiarsDiceEngine || engine instanceof BombCatEngine
+                        || engine instanceof UnoBattleEngine || engine instanceof DoudizhuEngine) {
+                    broadcastMove(player, -1, -1, true);
                 }
+                endGameByEngine();
+            }
+            else {
+                // 一席离开但其余人继续，结束原因应由未来真正终局的事件决定。
+                finishReason = FinishReason.NORMAL;
+                currentPlayer = findPlayerByStone(engine.getCurrentTurn());
+                refreshActionClocks(previousRound, !(engine instanceof BlackjackEngine)
+                        || previousTurn != engine.getCurrentTurn());
                 // 多人棋盘的认输只淘汰一个座位，必须让大厅和聊天区明确看到
                 // 谁离场；普通双人局仍由终局/离开提示承担同一信息。
                 if (engine instanceof FlightChessBoard || engine instanceof DotsAndBoxesBoard) {
@@ -1634,11 +1738,6 @@ public class GameRoom {
             }
         } else {
             // 多人引擎必须定义自己的淘汰规则，不能把第一位对手误判为唯一胜者。
-            finishReason = reason.contains("认输") ? FinishReason.SURRENDER
-                    : reason.contains("超时") || reason.contains("时间耗尽") ? FinishReason.TIMEOUT
-                    : reason.contains("断线") ? FinishReason.DISCONNECT
-                    : reason.contains("离开") ? FinishReason.LEFT
-                    : FinishReason.NORMAL;
             endGame(targetPlayers == 2 ? getOpponent(player) : null, reason, null);
         }
     }
@@ -1743,6 +1842,15 @@ public class GameRoom {
             if (partyService != null && !p.isAi() && p.getIdentityId() != null) {
                 dto.setPartyId(partyService.partyIdOf(p.getIdentityId()));
             }
+            // 名片入口：公开好友码不是凭证，只用于查看公开战绩与发起好友申请。
+            if (friendService != null && !p.isAi() && p.getIdentityId() != null) {
+                try {
+                    dto.setFriendCode(friendService.friendCodeOf(p.getIdentityId()));
+                } catch (RuntimeException e) {
+                    // 名片是附加社交入口；好友码落盘失败不能阻断开局。
+                    logger.warn("[PROFILE] 无法生成好友码 room={} player={}", roomId, p.getId(), e);
+                }
+            }
             playerDtos.add(dto);
         }
         data.setPlayers(playerDtos);
@@ -1757,6 +1865,8 @@ public class GameRoom {
         // 非棋盘玩法把状态挂在房间数据里，GAME_START 就能画出完整面板
         data.setView(engine.getViewState(viewerSide));
         data.setRematch(buildRematchState());
+        data.setConnectionState(buildConnectionState());
+        data.setChatHistory(new ArrayList<>(chatHistory));
         applyVisibility(data);
         return data;
     }

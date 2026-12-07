@@ -11,7 +11,7 @@ import java.util.Random;
  * 斗地主：3 人、54 张牌、叫地主 + 底牌 + 出牌/过牌。
  *
  * 设计取舍：
- * - 座位 1/2/3 为固定顺序，地主先手；农民共享胜负，结算时只给地主或两名农民记胜。
+ * - 座位 1/2/3 为固定顺序；叫分期退出者负、其余两人胜，定地主后按地主/农民阵营结算。
  * - 叫地主按固定座位轮询，每人只能叫一次；三家都不叫则重新发牌（极低概率），
  *   避免为「流局」增加第二套房间状态。
  * - 倍数由底分 × 叫分 × 炸弹/火箭 × 春天计算；炸弹每出现一次翻倍，春天再翻倍。
@@ -119,6 +119,10 @@ public class DoudizhuEngine implements GameEngine {
         return !over && side >= 1 && side <= count && active[side] && turn == side;
     }
 
+    @Override public boolean isActive(int side) {
+        return side >= 1 && side <= count && active[side];
+    }
+
     /** 叫地主阶段；出牌阶段返回 0。 */
     public boolean isBidding() { return bidding; }
 
@@ -176,12 +180,6 @@ public class DoudizhuEngine implements GameEngine {
         lastPlaySide = side;
         history.add(encodeHistory(side, PlayType.PLAY, cards));
         seq++;
-        if (history.size() > MAX_MOVES) {
-            over = true;
-            winner = null;
-            log.add("达到行动上限，本局判为平局");
-            return true;
-        }
         if (side == landlord) {
             landlordPlayed = true;
             landlordPlayCount++;
@@ -192,12 +190,7 @@ public class DoudizhuEngine implements GameEngine {
             finish(side);
             return true;
         }
-        if (history.size() >= MAX_MOVES) {
-            over = true;
-            winner = null;
-            log.add("达到行动上限，本局判为平局");
-            return true;
-        }
+        if (finishAtActionLimit()) return true;
         turn = nextSide(side);
         return true;
     }
@@ -214,17 +207,12 @@ public class DoudizhuEngine implements GameEngine {
             return false;
         }
         seq++;
-        if (history.size() > MAX_MOVES) {
-            over = true;
-            winner = null;
-            log.add("达到行动上限，本局判为平局");
-            return true;
-        }
         bidTurns++;
         log.add(names[side] + (action == NO_BID_ACTION ? " 不叫" : " 叫 " + action + " 分"));
+        if (finishAtActionLimit()) return true;
         if (bidTurns >= count || highestBid == 3) {
             if (highestBid == 0) {
-                // 三家都不叫：重新发牌，叫地主从头再来（不消耗手数）。
+                // 三家都不叫：只重发牌，历史、序号和行动预算累计保留。
                 List<String> keptLogs = new ArrayList<>(log);
                 redealKeepingNames();
                 log.addAll(keptLogs);
@@ -284,6 +272,16 @@ public class DoudizhuEngine implements GameEngine {
             lastPlaySide = 0;
             log.add(names[turn] + " 重新领出");
         }
+        finishAtActionLimit();
+        return true;
+    }
+
+    /** All accepted actions share one budget; a winning play is checked first. */
+    private boolean finishAtActionLimit() {
+        if (history.size() < MAX_MOVES) return false;
+        over = true;
+        winner = null;
+        log.add("达到行动上限，本局判为平局");
         return true;
     }
 
@@ -292,7 +290,7 @@ public class DoudizhuEngine implements GameEngine {
     }
 
     /**
-     * 退出/超时：地主离场则两名农民共同获胜；农民离场则地主获胜。
+     * 退出/超时：叫分期其余两人获胜；定地主后，地主离场则两农民胜，农民离场则地主胜。
      * 不能沿用默认「整局终止」——三人牌局少一个人还能判定阵营胜负。
      */
     @Override
@@ -303,7 +301,9 @@ public class DoudizhuEngine implements GameEngine {
         log.add(names[side] + " 退出本局");
         over = true;
         winner = 0;
-        if (side == landlord) {
+        if (bidding) {
+            log.add("叫分阶段退出，其余两名玩家共同获胜");
+        } else if (side == landlord) {
             winner = 0;
             log.add("地主退出，两名农民共同获胜");
         } else {
@@ -319,7 +319,7 @@ public class DoudizhuEngine implements GameEngine {
         if (winner == 0 || winner != landlord) {
             List<Integer> farmers = new ArrayList<>();
             for (int side = 1; side <= count; side++) {
-                if (side != landlord && (winner == 0 || active[side])) farmers.add(side);
+                if (side != landlord && active[side]) farmers.add(side);
             }
             if (!farmers.isEmpty()) return farmers;
         }
@@ -343,6 +343,8 @@ public class DoudizhuEngine implements GameEngine {
     @Override
     public String getScoreSummary() {
         if (!over) return null;
+        if (winner == null) return "行动上限平局 · 倍数 ×" + multiplier;
+        if (bidding) return "叫分阶段退出 · 其余两名玩家共同获胜 · 倍数 ×" + multiplier;
         if (winner == 0) return "地主退出 · 两名农民共同获胜 · 倍数 ×" + multiplier;
         String role = winner == landlord ? "地主" : "农民";
         return role + "获胜 · 倍数 ×" + multiplier
@@ -351,6 +353,10 @@ public class DoudizhuEngine implements GameEngine {
 
     public List<Integer> getHand(int side) {
         return side >= 1 && side <= count ? new ArrayList<>(hands.get(side)) : Collections.emptyList();
+    }
+    /** 公开余牌数；策略无需为此读取其他座位的私牌。 */
+    public int getHandCount(int side) {
+        return side >= 1 && side <= count ? hands.get(side).size() : 0;
     }
     public List<Integer> getBottom() { return new ArrayList<>(bottom); }
     public int getLandlord() { return landlord; }
@@ -415,9 +421,12 @@ public class DoudizhuEngine implements GameEngine {
         view.put("remainingByRank", remainingByRank());
         // 只给当前行动者本人下发提示，观战者/对手不应看到任何建议。
         if (!over && !bidding && viewerSide == turn) {
-            view.put("hintIndices", DoudizhuAI.suggest(this, viewerSide));
+            List<Integer> hint = DoudizhuAI.suggest(this, viewerSide);
+            view.put("hintIndices", hint);
+            view.put("hintPass", lastCombo != null && hint.isEmpty());
         } else {
             view.put("hintIndices", Collections.emptyList());
+            view.put("hintPass", false);
         }
         // 叫地主阶段底牌必须保密；确定地主后才公开。
         view.put("bottom", bidding ? Collections.emptyList() : new ArrayList<>(bottom));
@@ -426,7 +435,7 @@ public class DoudizhuEngine implements GameEngine {
             Map<String, Object> player = new LinkedHashMap<>();
             player.put("side", side);
             player.put("name", names[side]);
-            player.put("handCount", hands.get(side).size());
+            player.put("handCount", getHandCount(side));
             player.put("landlord", side == landlord);
             player.put("bid", bids[side]);
             if (viewerSide == side) {

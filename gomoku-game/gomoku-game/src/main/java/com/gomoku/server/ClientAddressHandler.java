@@ -22,6 +22,8 @@ import java.util.List;
 final class ClientAddressHandler extends ChannelInboundHandlerAdapter {
 
     static final AttributeKey<String> CLIENT_IP = AttributeKey.valueOf("gomoku.clientIp");
+    static final AttributeKey<Boolean> IP_LIMIT_COUNTED = AttributeKey.valueOf("gomoku.ipLimitCounted");
+    static final AttributeKey<Boolean> IP_LIMIT_RELEASED = AttributeKey.valueOf("gomoku.ipLimitReleased");
     private static final String X_FORWARDED_FOR = "X-Forwarded-For";
 
     private final boolean trustForwardedFor;
@@ -32,7 +34,8 @@ final class ClientAddressHandler extends ChannelInboundHandlerAdapter {
 
     @Override
     public void channelRead(ChannelHandlerContext ctx, Object msg) {
-        if (msg instanceof HttpRequest) {
+        if (msg instanceof HttpRequest
+                && !Boolean.TRUE.equals(ctx.channel().attr(IP_LIMIT_COUNTED).get())) {
             String ip = resolveClientIp((HttpRequest) msg, ctx.channel().remoteAddress(), trustForwardedFor);
             if (ip != null) {
                 ctx.channel().attr(CLIENT_IP).set(ip);
@@ -70,7 +73,7 @@ final class ClientAddressHandler extends ChannelInboundHandlerAdapter {
         return null;
     }
 
-    private static String directIp(SocketAddress remoteAddress) {
+    static String directIp(SocketAddress remoteAddress) {
         if (!(remoteAddress instanceof InetSocketAddress)) {
             return null;
         }

@@ -26,18 +26,50 @@ jobs:
       - name: Run Java tests
         working-directory: gomoku-game/gomoku-game
         run: mvn -B test
+      - name: Build packaged JAR
+        working-directory: gomoku-game/gomoku-game
+        run: mvn -B -DskipTests package
       - name: Check JavaScript syntax
         shell: bash
         run: |
           set -euo pipefail
-          node --check gomoku-game/gomoku-game/src/main/resources/static/app.js
+          while IFS= read -r file; do node --check "$file"; done < <(find gomoku-game/gomoku-game/src/main/resources/static -name '*.js' -type f -print)
           while IFS= read -r file; do node --check "$file"; done < <(find gomoku-game/gomoku-game/docs/smoke -name '*.mjs' -type f -print)
       - name: Check static cache version
         shell: bash
         run: |
           set -euo pipefail
-          versions=$(grep -oE '\?v=[0-9]+' gomoku-game/gomoku-game/src/main/resources/static/index.html | sort -u)
+          index=gomoku-game/gomoku-game/src/main/resources/static/index.html
+          worker=gomoku-game/gomoku-game/src/main/resources/static/sw.js
+          versions=$(grep -oE '\?v=[0-9]+' "$index" | sort -u)
           test "$(printf '%s\n' "$versions" | sed '/^$/d' | wc -l)" -eq 1
+          version=$(printf '%s\n' "$versions" | sed -n 's/.*=//p')
+          worker_version=$(grep -oE '\?v=[0-9]+' "$worker" | sort -u | sed -n 's/.*=//p')
+          test "$worker_version" = "$version"
+          grep -q "CACHE_NAME = 'gomoku-shell-v" "$worker"
+          shell_version=$(grep -oE "CACHE_NAME = 'gomoku-shell-v[0-9]+'" "$worker" | sed -E "s/.*shell-v//;s/'$//")
+          test "$shell_version" = "$((version - 68))"
+          assets=$(grep -oE '(src|href)="[^"]+\?v=[0-9]+"' "$index" | sed -E 's/^[^=]+="/\//;s/"$//' | sort -u)
+          test "$(printf '%s\n' "$assets" | sed '/^$/d' | wc -l)" -ge 10
+          while IFS= read -r asset; do
+            grep -Fq "'$asset'" "$worker"
+          done <<< "$assets"
+      - name: Run protocol, game library, and replay smoke checks
+        working-directory: gomoku-game/gomoku-game
+        run: |
+          node docs/smoke/smoke-protocol-codec.mjs
+          node docs/smoke/smoke-game-library.mjs
+          node docs/smoke/smoke-game-metadata.mjs
+          node docs/smoke/smoke-game-move-sequence.mjs
+          node docs/smoke/smoke-record-replay-empty.mjs
+          node docs/smoke/smoke-flight-chess-replay.mjs
+          node docs/smoke/smoke-pass-move-count.mjs
+      - name: Check Linux deployment scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh -n deploy/backup.sh
+          sh -n deploy/restore.sh
       - name: Validate Compose files
         run: |
           docker compose -f docker-compose.yml config --quiet

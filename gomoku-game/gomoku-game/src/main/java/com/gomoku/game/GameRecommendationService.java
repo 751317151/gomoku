@@ -16,7 +16,8 @@ import java.util.Set;
  * 这不是排位承诺，也不是营销随机弹窗；排序必须能被解释：
  * 1. 当前有真人等待的玩法优先，玩家点了就能和别人玩；
  * 2. 本人没玩过或只玩过很少的玩法优先，帮助探索全部内容；
- * 3. 最近全站热门玩法作为空场兜底。
+ * 3. 最近全站热门玩法作为空场兜底；
+ * 4. 同分候选按访客稳定轮换，避免所有新玩家永远只看到同一批玩法。
  *
  * 全部只读内存/REST 已有数据，不另存推荐状态；匿名与未登录也能得到推荐。
  */
@@ -24,6 +25,8 @@ import java.util.Set;
 public class GameRecommendationService {
 
     private static final long POPULARITY_CACHE_MS = 10_000L;
+    /** 匿名访客同分候选的轮换窗口；身份用户使用稳定哈希，不随请求抖动。 */
+    private static final long EXPLORATION_ROTATION_MS = 15 * 60 * 1000L;
     private final GameRecordService records;
     private volatile Map<String, Long> cachedPopularity = Map.of();
     private volatile long popularityExpiresAt;
@@ -41,6 +44,7 @@ public class GameRecommendationService {
         int capped = Math.max(1, Math.min(6, limit));
         Map<String, Integer> personalGames = personalGameCounts(identityId);
         Map<String, Long> popularGames = popularGameCounts();
+        int rotationOffset = rotationOffset(identityId);
         List<Map<String, Object>> candidates = new ArrayList<>();
         for (GameType type : GameType.values()) {
             int waitingPlayers = waitingPlayers(type, overview);
@@ -76,14 +80,28 @@ public class GameRecommendationService {
         }
         candidates.sort(Comparator
                 .comparingInt((Map<String, Object> r) -> (Integer) r.get("score")).reversed()
+                .thenComparingInt(r -> rotationRank(String.valueOf(r.get("gameType")), rotationOffset))
                 .thenComparing(r -> String.valueOf(r.get("gameType"))));
         List<Map<String, Object>> result = new ArrayList<>(candidates.subList(0, Math.min(capped, candidates.size())));
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("recommendations", result);
         response.put("identityBound", identityId != null);
-        response.put("basis", "等待人数 → 新玩法/少玩 → 最近热门");
+        response.put("basis", "等待人数 → 新玩法/少玩 → 最近热门 → 同分探索轮换");
         response.put("generatedAt", System.currentTimeMillis());
         return response;
+    }
+
+    /** 身份用户固定旋转，匿名用户按窗口旋转；同分只改变展示顺序，不改变分数含义。 */
+    private static int rotationOffset(String identityId) {
+        int seed = identityId != null
+                ? identityId.hashCode()
+                : (int) ((System.currentTimeMillis() / EXPLORATION_ROTATION_MS) & 0x7fffffffL);
+        return Math.floorMod(seed, GameType.values().length);
+    }
+
+    private static int rotationRank(String gameType, int rotationOffset) {
+        int ordinal = GameType.valueOf(gameType).ordinal();
+        return Math.floorMod(ordinal - rotationOffset, GameType.values().length);
     }
 
     private Map<String, Integer> personalGameCounts(String identityId) {

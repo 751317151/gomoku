@@ -53,7 +53,7 @@ public class DotsAndBoxesBoard implements BoardGameEngine {
     @Override public boolean applyMove(MoveCommand command, int side) {
         return command != null && !command.hasAttack() && BoardGameEngine.super.applyMove(command,side);
     }
-    public boolean isActive(int side) { return side >= 1 && side <= playerCount && active[side]; }
+    @Override public boolean isActive(int side) { return side >= 1 && side <= playerCount && active[side]; }
     public int getPlayerCount() { return playerCount; }
     public int getScore(int side) { return side >= 1 && side <= playerCount ? scores[side] : 0; }
     public List<int[]> legalMoves() {

@@ -66,10 +66,18 @@ try {
     JSON.stringify(metrics.trend));
   check('留存字段存在', metrics.retention && metrics.retention.cohortDate,
     JSON.stringify(metrics.retention));
+  const visitRetention = first.body.funnel.visitRetention || [];
+  check('大厅回访 cohort 按窗口逐日返回', visitRetention.length === 7,
+    JSON.stringify(visitRetention));
+  const todayVisits = visitRetention[visitRetention.length - 1];
+  check('今日大厅 cohort 的 D1/D7 标记为未成熟', todayVisits && todayVisits.d1 === null && todayVisits.d7 === null,
+    JSON.stringify(todayVisits));
   check('口径说明随数据下发', Array.isArray(metrics.definitions) && metrics.definitions.length > 0,
     JSON.stringify(metrics.definitions));
 
   const gamesBefore = metrics.totalGames;
+  const aiFinishBefore = (first.body.funnel.aiStages || []).find(s => s.key === 'gameFinish');
+  const aiFinishUsersBefore = aiFinishBefore ? aiFinishBefore.users : 0;
 
   // 3. AI 局不计入活跃：单人 + 添加电脑打一局
   const solo = await newGuestToken();
@@ -108,8 +116,8 @@ try {
     check('真人对局后真人漏斗完局计数增长', (funnelAfter.humanStages || []).some(s => s.key === 'gameFinish' && s.users > 0),
       JSON.stringify(funnelAfter.humanStages));
     const aiFinish = (funnelAfter.aiStages || []).find(s => s.key === 'gameFinish');
-    check('未打完的人机局不计入 AI 完局', !aiFinish || aiFinish.users === 0,
-      JSON.stringify(aiFinish));
+    check('未打完的人机局不增加 AI 完局', (aiFinish ? aiFinish.users : 0) === aiFinishUsersBefore,
+      JSON.stringify({ before: aiFinishUsersBefore, after: aiFinish && aiFinish.users }));
     check('漏斗口径说明拼接完整', first.body.funnel.definitions && first.body.funnel.definitions.length > 0,
       JSON.stringify(first.body.funnel.definitions));
 } catch (error) {

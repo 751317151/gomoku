@@ -132,6 +132,10 @@ public class EloService {
                             String identity = entry.getKey().substring(0, entry.getKey().length() - suffix.length());
                             row.put("name", displayNames.getOrDefault(identity, identity.startsWith("guest-") ? "游客" : identity));
                             row.put("elo", entry.getValue());
+                            // 仅供 RoomManager 补公开好友码；对外 API 会移除这个内部字段。
+                            if (identity.startsWith("guest-") || identity.startsWith("acct-")) {
+                                row.put("_identity", identity);
+                            }
                             list.add(row);
                         },
                         ArrayList::addAll);

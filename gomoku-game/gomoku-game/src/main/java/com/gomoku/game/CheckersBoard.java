@@ -262,6 +262,23 @@ public class CheckersBoard implements BoardGameEngine {
         return copy;
     }
 
+    /** Isolated rule-state copy for search; replay arrays are intentionally omitted from search nodes. */
+    CheckersBoard copyForSearch() {
+        CheckersBoard copy = new CheckersBoard();
+        for (int r = 0; r < ROWS; r++) System.arraycopy(board[r], 0, copy.board[r], 0, COLS);
+        copy.lastEffects = new ArrayList<>();
+        copy.currentTurn = currentTurn;
+        copy.moveCount = moveCount;
+        copy.moveSeq = moveSeq;
+        copy.gameOver = gameOver;
+        copy.winner = winner;
+        copy.draw = draw;
+        copy.quietTurns = quietTurns;
+        copy.chainRow = chainRow;
+        copy.chainCol = chainCol;
+        return copy;
+    }
+
     /** 供前端/AI 复用的当前合法走法（深拷贝）。 */
     public List<int[]> getLegalMovesFor(int side) {
         return new ArrayList<>(legalMoves(side));

@@ -44,7 +44,7 @@ function connectHall(name, token) {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(WS_URL);
     sockets.add(ws);
-    const state = { ws, name, token, events: [], errors: [], room: null };
+    const state = { ws, name, token, events: [], errors: [], room: null, gameOver: false };
     const timeout = setTimeout(() => { ws.close(); reject(new Error('大厅连接超时: ' + name)); }, 12000);
     ws.onerror = () => { clearTimeout(timeout); reject(new Error('WebSocket 连接失败: ' + name)); };
     ws.onopen = () => {
@@ -60,8 +60,10 @@ function connectHall(name, token) {
       if (message.type === 'GAME_START') {
         let data = {};
         try { data = JSON.parse(message.data || '{}'); } catch (_) {}
+        state.gameOver = false;
         state.room = { roomId: message.roomId, playerId: message.playerId, stone: message.stone, gameType: message.gameType, data };
       }
+      if (message.type === 'GAME_OVER') state.gameOver = true;
       if (message.type === 'ERROR') state.errors.push(message.message);
       if (message.type === 'ROOM_LIST') {
         clearTimeout(timeout);
@@ -197,6 +199,29 @@ try {
   const unoB = await waitFor(() => hallB.room);
   check('多人玩法约战实际按双人容量开局', !!unoA && !!unoB && unoA.gameType === 'UNO'
     && unoA.roomId === unoB.roomId && unoA.data.targetPlayers === 2 && unoA.data.players.length === 2);
+
+  const finishedRoomId = unoA && unoA.roomId;
+  hallA.ws.send(JSON.stringify({ type: 'SURRENDER' }));
+  const settledAgain = await waitFor(() => hallA.gameOver && hallB.gameOver);
+  check('双方仍留在 UNO 约战房时收到终局', !!settledAgain && hallA.room.roomId === finishedRoomId
+    && hallB.room.roomId === finishedRoomId, JSON.stringify({ a: hallA.gameOver, b: hallB.gameOver }));
+  const postgameCreated = await request('/api/duels', post({ target: b.id, gameType: 'GOMOKU' }, a.token));
+  const postgameInvite = postgameCreated.body && postgameCreated.body.invite;
+  check('同一结算房内可创建下一局约战', postgameCreated.status === 200 && !!postgameInvite,
+    JSON.stringify(postgameCreated.body));
+  check('发起赛后约战时双方仍留在旧结算房', hallA.room.roomId === finishedRoomId
+    && hallB.room.roomId === finishedRoomId);
+  const postgameAccepted = await request('/api/duels/' + postgameInvite.id + '/accept',
+    { method: 'POST', ...auth(b.token) });
+  check('接受赛后约战创建不同的新私房', postgameAccepted.status === 200
+    && postgameAccepted.body.roomId !== finishedRoomId && postgameAccepted.body.gameType === 'GOMOKU',
+    JSON.stringify(postgameAccepted.body));
+  const postgameA = await waitFor(() => hallA.room && hallA.room.roomId !== finishedRoomId ? hallA.room : null);
+  const postgameB = await waitFor(() => hallB.room && hallB.room.roomId !== finishedRoomId ? hallB.room : null);
+  check('赛后约战双方收到同一新局且都是双人席位', !!postgameA && !!postgameB
+    && postgameA.roomId === postgameB.roomId && postgameA.roomId === postgameAccepted.body.roomId
+    && postgameA.data.targetPlayers === 2 && postgameA.data.players.length === 2,
+    JSON.stringify({ a: postgameA, b: postgameB }));
   check('两端协议未收到异常错误', hallA.errors.length === 0 && hallB.errors.length === 0,
     JSON.stringify({ a: hallA.errors, b: hallB.errors }));
 } catch (error) {

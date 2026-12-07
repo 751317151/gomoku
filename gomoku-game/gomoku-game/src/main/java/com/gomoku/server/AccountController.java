@@ -62,8 +62,10 @@ public class AccountController {
             @RequestBody Map<String, String> body,
             @RequestHeader(value = "Authorization", required = false) String authorization) {
         try {
-            return ok(accounts.changePassword(
-                    token(authorization), body.get("oldPassword"), body.get("newPassword")));
+            Map<String, String> result = accounts.changePassword(
+                    token(authorization), body.get("oldPassword"), body.get("newPassword"));
+            rooms.disconnectIdentity(result.get("id"), "账号密码已修改，请使用新凭证重新连接");
+            return ok(result);
         } catch (AccountService.AccountException e) {
             return error(statusOf(e), e);
         }
@@ -74,8 +76,10 @@ public class AccountController {
     public ResponseEntity<Map<String, String>> recoverPassword(
             @RequestBody Map<String, String> body) {
         try {
-            return ok(accounts.recoverPassword(
-                    body.get("username"), body.get("recoveryCode"), body.get("newPassword")));
+            Map<String, String> result = accounts.recoverPassword(
+                    body.get("username"), body.get("recoveryCode"), body.get("newPassword"));
+            rooms.disconnectIdentity(result.get("id"), "账号密码已找回，请重新登录");
+            return ok(result);
         } catch (AccountService.AccountException e) {
             return error(statusOf(e), e);
         }

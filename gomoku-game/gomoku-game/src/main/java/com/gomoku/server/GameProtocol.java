@@ -1,32 +1,39 @@
 package com.gomoku.server;
 
+import io.netty.util.AttributeKey;
+
 /**
  * 自定义二进制协议常量定义
  *
  * 协议帧格式：
  * +----------+----------+----------+============+
  * | 魔数(2B) | 版本(1B) | 类型(1B) | Payload    |
- * | 0xCAFE   | 0x01     | see below| UTF-8 JSON |
+ * | 0xCAFE   | 0x01     | see below| typed data |
  * +----------+----------+----------+============+
  *
  * Payload 对每种 Type 有不同结构，使用紧凑的二进制字段：
- * - 字符串: short(len) + bytes(utf8)
+ * - 字符串: unsigned short(len) + bytes(utf8)，最多 65535 字节，超出回退 JSON
  * - int: 4 bytes (big-endian)
  * - byte: 1 byte
  *
  * 设计要点：
  * 1. 魔数用于快速识别协议类型（区分 JSON 文本帧和二进制帧）
- * 2. 版本号预留，便于后续协议升级
- * 3. 类型码映射到 GameMessage.Type 的序号
- * 4. 跟 JSON 协议共用同一个 WebSocket 路径 "/"，靠魔数区分
+ * 2. 入站只接受当前版本和客户端方向类型；每条完整 WebSocket 消息一条请求
+ * 3. 类型码是固定常量，不依赖 GameMessage.Type 的枚举顺序
+ * 4. 跟 JSON 协议共用 WebSocket 路径，按帧类型区分并按连接协商响应编码
  */
 public final class GameProtocol {
+
+    /** Set on a channel only after a valid binary request is decoded. */
+    public static final AttributeKey<Boolean> BINARY_MODE =
+            AttributeKey.valueOf("gomoku.binaryMode");
 
     private GameProtocol() {}
 
     // 魔数：二进制帧以 0xCAFE 开头，JSON 帧以 '{' (0x7B) 开头
     public static final short MAGIC = (short) 0xCAFE;
     public static final byte VERSION = 0x01;
+    public static final int MAX_STRING_BYTES = 0xFFFF;
 
     // 类型码（紧凑 byte 值，映射到 GameMessage.Type）
     // 客户端 -> 服务端

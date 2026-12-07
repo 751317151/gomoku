@@ -15,6 +15,8 @@ public class PlayerInfoDto {
     private String partyId;
     /** 电脑席位：结算页据此隐藏「匹配下一局」等真人入口，座位本身仍要可见。 */
     private boolean ai;
+    /** 公开好友码：座位名片入口用；只有真人席位才有，电脑与旧协议为空。 */
+    private String friendCode;
 
     public PlayerInfoDto() {}
 
@@ -50,4 +52,7 @@ public class PlayerInfoDto {
 
     public boolean isAi() { return ai; }
     public void setAi(boolean ai) { this.ai = ai; }
+
+    public String getFriendCode() { return friendCode; }
+    public void setFriendCode(String friendCode) { this.friendCode = friendCode; }
 }

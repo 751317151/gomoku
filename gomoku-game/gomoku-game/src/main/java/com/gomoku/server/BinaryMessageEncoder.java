@@ -1,12 +1,13 @@
 package com.gomoku.server;
 
 import com.gomoku.model.GameMessage;
+import com.google.gson.Gson;
 import io.netty.buffer.ByteBuf;
-import io.netty.buffer.Unpooled;
 import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.handler.codec.MessageToMessageEncoder;
 import io.netty.handler.codec.http.websocketx.BinaryWebSocketFrame;
+import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -14,25 +15,80 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 /**
- * 二进制协议编码器：GameMessage → ByteBuf → BinaryWebSocketFrame
+ * 二进制协议编码器：已协商连接上的 JSON 文本 GameMessage → BinaryWebSocketFrame
  *
- * 在 Pipeline 中位于 GameServerHandler 之后，将出站的 GameMessage 编码为二进制帧。
- * 仅当 Channel 的 PROTOCOL_KEY 属性为 "binary" 时激活。
+ * 在 Pipeline 中位于 GameServerHandler 之后，按连接协商状态编码支持的消息；
+ * 新增/社交等尚未纳入二进制协议的消息原样保留 JSON 文本，兼容混合传输。
  */
 @ChannelHandler.Sharable
-public class BinaryMessageEncoder extends MessageToMessageEncoder<GameMessage> {
+public class BinaryMessageEncoder extends MessageToMessageEncoder<Object> {
 
     private static final Logger logger = LoggerFactory.getLogger(BinaryMessageEncoder.class);
+    private static final Gson GSON = new Gson();
 
     @Override
-    protected void encode(ChannelHandlerContext ctx, GameMessage msg, List<Object> out) {
-        ByteBuf buf = Unpooled.buffer();
+    public boolean acceptOutboundMessage(Object msg) {
+        return msg instanceof GameMessage || msg instanceof TextWebSocketFrame;
+    }
 
+    @Override
+    protected void encode(ChannelHandlerContext ctx, Object message, List<Object> out) {
+        if (message instanceof TextWebSocketFrame) {
+            TextWebSocketFrame text = (TextWebSocketFrame) message;
+            if (!Boolean.TRUE.equals(ctx.channel().attr(GameProtocol.BINARY_MODE).get())
+                    || !text.isFinalFragment() || text.rsv() != 0) {
+                out.add(text.retain());
+                return;
+            }
+
+            final GameMessage decoded;
+            try {
+                decoded = GSON.fromJson(text.text(), GameMessage.class);
+            } catch (RuntimeException ex) {
+                logger.debug("保持非结构化 WebSocket 文本响应", ex);
+                out.add(text.retain());
+                return;
+            }
+            if (decoded == null || decoded.getType() == null || encodeType(decoded.getType()) == 0) {
+                out.add(text.retain());
+                return;
+            }
+            BinaryWebSocketFrame encoded = encodeGameMessage(ctx, decoded);
+            out.add(encoded != null ? encoded : text.retain());
+            return;
+        }
+        GameMessage msg = (GameMessage) message;
+        BinaryWebSocketFrame encoded = encodeGameMessage(ctx, msg);
+        out.add(encoded != null ? encoded : new TextWebSocketFrame(GSON.toJson(msg)));
+    }
+
+    private BinaryWebSocketFrame encodeGameMessage(ChannelHandlerContext ctx, GameMessage msg) {
+        byte typeCode = msg.getType() == null ? 0 : encodeType(msg.getType());
+        if (typeCode == 0 || msg.getGuestToken() != null || msg.getActionVersion() != null
+                || msg.getAction() != -1 || msg.getHandIndices() != null
+                || msg.getTargetSide() != 0 || msg.getTargetIndex() != -1
+                || (msg.getType() == GameMessage.Type.ERROR && msg.getRoomId() != null)) return null;
+        ByteBuf buf = ctx.alloc().buffer();
+        boolean transferred = false;
+        try {
+            writePayload(buf, msg, typeCode);
+            BinaryWebSocketFrame frame = new BinaryWebSocketFrame(buf);
+            transferred = true;
+            return frame;
+        } catch (StringTooLongException ex) {
+            // The v1 length prefix is unsigned 16-bit. Preserve JSON rather
+            // than truncating a room list, snapshot or multibyte string.
+            return null;
+        } finally {
+            if (!transferred) buf.release();
+        }
+    }
+
+    private void writePayload(ByteBuf buf, GameMessage msg, byte typeCode) {
         // Header
         buf.writeShort(GameProtocol.MAGIC);
         buf.writeByte(GameProtocol.VERSION);
 
-        byte typeCode = encodeType(msg.getType());
         buf.writeByte(typeCode);
 
         // Payload
@@ -73,9 +129,12 @@ public class BinaryMessageEncoder extends MessageToMessageEncoder<GameMessage> {
             case GameProtocol.TYPE_MOVE:
                 buf.writeByte(msg.getRow());
                 buf.writeByte(msg.getCol());
+                if (msg.getFromRow() >= 0 && msg.getFromCol() >= 0) {
+                    buf.writeByte(0x80);
+                    buf.writeByte(msg.getFromRow());
+                    buf.writeByte(msg.getFromCol());
+                }
                 buf.writeInt(msg.getMoveSeq());
-                buf.writeByte(msg.getFromRow()); // -1 → 0xFF（无起点）
-                buf.writeByte(msg.getFromCol());
                 break;
 
             case GameProtocol.TYPE_CHAT:
@@ -92,6 +151,7 @@ public class BinaryMessageEncoder extends MessageToMessageEncoder<GameMessage> {
                 writeNullableString(buf, msg.getPlayerId());
                 writeNullableString(buf, msg.getSessionId());
                 writeNullableString(buf, msg.getMessage());
+                writeNullableString(buf, msg.getGameType());
                 break;
 
             case GameProtocol.TYPE_GAME_START:
@@ -142,12 +202,16 @@ public class BinaryMessageEncoder extends MessageToMessageEncoder<GameMessage> {
             case GameProtocol.TYPE_TIMER_SYNC:
                 writeNullableString(buf, msg.getRoomId());
                 writeNullableString(buf, msg.getData());
+                buf.writeInt(msg.getTimeLeft());
+                buf.writeInt(msg.getTotalTimeLeft());
                 break;
 
             case GameProtocol.TYPE_PLAYER_STATUS:
                 writeNullableString(buf, msg.getRoomId());
                 writeNullableString(buf, msg.getPlayerId());
                 writeNullableString(buf, msg.getMessage());
+                // 可选尾部：旧客户端仍按既有三个字段解析，新客户端读取公共连接快照。
+                writeNullableString(buf, msg.getData());
                 break;
 
             case GameProtocol.TYPE_ROOM_INFO:
@@ -177,8 +241,6 @@ public class BinaryMessageEncoder extends MessageToMessageEncoder<GameMessage> {
                 }
                 break;
         }
-
-        out.add(new BinaryWebSocketFrame(buf));
     }
 
     private void writeString(ByteBuf buf, String str) {
@@ -187,8 +249,13 @@ public class BinaryMessageEncoder extends MessageToMessageEncoder<GameMessage> {
             return;
         }
         byte[] bytes = str.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > GameProtocol.MAX_STRING_BYTES) throw new StringTooLongException();
         buf.writeShort(bytes.length);
         buf.writeBytes(bytes);
+    }
+
+    private static final class StringTooLongException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
     }
 
     private void writeNullableString(ByteBuf buf, String str) {

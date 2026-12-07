@@ -43,6 +43,7 @@ try {
     $entries = & docker run --rm -v "${backupDir}:/backup:ro" alpine tar tzf "/backup/$backupLeaf"
     if ($LASTEXITCODE -ne 0) { throw '无法读取备份归档' }
     if (-not ($entries -match 'games/archive\.sqlite')) { throw '备份缺少 games/archive.sqlite' }
+    # 锁文件是运行时互斥文件，旧备份可能没有它；应用启动时会自动创建。
     if (-not ($entries -match 'games/index\.jsonl')) { throw '备份缺少 games/index.jsonl' }
 
     New-Item -ItemType Directory -Force -Path $preRestoreDir | Out-Null

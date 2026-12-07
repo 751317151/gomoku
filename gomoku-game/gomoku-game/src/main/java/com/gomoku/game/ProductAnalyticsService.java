@@ -24,6 +24,7 @@ import java.util.*;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 /**
  * 产品事件漏斗：进入大厅 → 选择玩法 → 成功入座 → 开局 → 完局 → 再来一局。
@@ -72,6 +73,8 @@ public class ProductAnalyticsService {
 
     private final Path dir;
     private final Path saltPath;
+    /** 串行化快照写入，避免调度刷新和停机刷新共用临时文件或发生旧快照覆盖。 */
+    private final Object flushLock = new Object();
     private final Map<LocalDate, DayBucket> days = new TreeMap<>();
     /** 有变更的日期集合：跨日时只写「今天」会丢掉刚跨过午夜那批旧日事件。 */
     private final Set<LocalDate> dirtyDays = new HashSet<>();
@@ -167,6 +170,33 @@ public class ProductAnalyticsService {
         record(Stage.REMATCH, identityId, mode, 0);
     }
 
+    /** 房间聊天只记数量，不保存消息文本或身份。 */
+    public void recordRoomChat() {
+        recordSocial(bucket -> bucket.roomChatMessages++);
+    }
+
+    /** 服务端成功创建一条约战邀请；不代表客户端已收到异步推送。 */
+    public void recordDuelInvite() {
+        recordSocial(bucket -> bucket.duelInvites++);
+    }
+
+    /** 一次成功约战开局只记一次，不按双方玩家重复计数。 */
+    public void recordDuelStart() {
+        recordSocial(bucket -> bucket.duelStarts++);
+    }
+
+    private void recordSocial(Consumer<DayBucket> event) {
+        try {
+            synchronized (this) {
+                LocalDate day = today();
+                event.accept(dayFor(day));
+                dirtyDays.add(day);
+            }
+        } catch (RuntimeException e) {
+            logger.warn("记录社交指标失败（不影响对局）", e);
+        }
+    }
+
     public void recordMatchFail(String reason) {
         try {
             synchronized (this) {
@@ -256,6 +286,9 @@ public class ProductAnalyticsService {
         Map<String, Integer> matchFailReasons = new LinkedHashMap<>();
         int reconnectSuccess = 0;
         int reconnectFailure = 0;
+        int roomChatMessages = 0;
+        int duelInvites = 0;
+        int duelStarts = 0;
         Set<String> recommendationUsers = new HashSet<>();
         Set<String> recommendedMatchUsers = new HashSet<>();
         Set<String> recommendedFinishUsers = new HashSet<>();
@@ -277,6 +310,9 @@ public class ProductAnalyticsService {
             bucket.matchFailReasons.forEach((k, v) -> matchFailReasons.merge(k, v, Integer::sum));
             reconnectSuccess += bucket.reconnectSuccess;
             reconnectFailure += bucket.reconnectFailure;
+            roomChatMessages += bucket.roomChatMessages;
+            duelInvites += bucket.duelInvites;
+            duelStarts += bucket.duelStarts;
             Map<String, Set<String>> recommendationShown = bucket.users.get(Stage.RECOMMEND_SHOWN.key);
             if (recommendationShown != null) {
                 for (Set<String> hashes : recommendationShown.values()) recommendationUsers.addAll(hashes);
@@ -371,9 +407,72 @@ public class ProductAnalyticsService {
         result.put("wait", waitSummary(waitCount, waitTotal, waitBuckets));
         result.put("matchFail", matchFailSummary(matchFail, matchFailReasons, matchStartEventsByMode));
         result.put("reconnect", reconnectSummary(reconnectSuccess, reconnectFailure));
+        result.put("social", Map.of("roomChatMessages", roomChatMessages,
+                "duelInvites", duelInvites, "duelStarts", duelStarts));
         result.put("daily", dailyFunnel);
+        result.put("visitRetention", visitRetention(from, today));
         result.put("definitions", definitions());
         return result;
+    }
+
+    /**
+     * 大厅访问回访：按每个自然日的大厅访客分别建立 cohort，比较同一身份在 D1/D7 是否再次进入大厅。
+     * 目标日尚未结束或目标日没有分析文件时保留 null，避免把未成熟/缺失数据误报成 0%。
+     */
+    private List<Map<String, Object>> visitRetention(LocalDate from, LocalDate today) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (LocalDate cohortDate = from; !cohortDate.isAfter(today); cohortDate = cohortDate.plusDays(1)) {
+            DayBucket cohortBucket = days.get(cohortDate);
+            Set<String> cohort = lobbyVisitors(cohortBucket);
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("cohortDate", cohortDate.toString());
+            row.put("cohortUsers", cohortBucket == null ? null : cohort.size());
+            boolean cohortCapped = cohortBucket != null && isLobbyBucketSaturated(cohortBucket);
+            boolean cohortComplete = cohortDate.isBefore(today) && !cohortCapped;
+            row.put("cohortComplete", cohortBucket != null && cohortComplete);
+            row.put("cohortCapped", cohortCapped);
+            addVisitRetention(row, "d1", cohortDate.plusDays(1), cohort, today, cohortComplete);
+            addVisitRetention(row, "d7", cohortDate.plusDays(7), cohort, today, cohortComplete);
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    private void addVisitRetention(Map<String, Object> row, String key, LocalDate targetDate,
+                                   Set<String> cohort, LocalDate today, boolean cohortComplete) {
+        row.put(key + "Date", targetDate.toString());
+        DayBucket targetBucket = days.get(targetDate);
+        boolean targetComplete = targetDate.isBefore(today) && !isLobbyBucketSaturated(targetBucket);
+        row.put(key + "Complete", targetBucket != null && targetComplete);
+        if (targetDate.isAfter(today) || targetBucket == null || cohort.isEmpty()
+                || !cohortComplete || !targetComplete) {
+            row.put(key, null);
+            row.put(key + "Returned", null);
+            return;
+        }
+        Set<String> returned = lobbyVisitors(targetBucket);
+        int retained = 0;
+        for (String visitor : cohort) if (returned.contains(visitor)) retained++;
+        row.put(key, Math.round(retained * 1000.0 / cohort.size()) / 10.0);
+        row.put(key + "Returned", retained);
+    }
+
+    private static boolean isLobbyBucketSaturated(DayBucket bucket) {
+        if (bucket == null || bucket.users == null) return false;
+        Map<String, Set<String>> modes = bucket.users.get(Stage.LOBBY_ENTER.key);
+        if (modes == null) return false;
+        return modes.values().stream().anyMatch(users -> users != null && users.size() >= MAX_USERS_PER_BUCKET);
+    }
+
+    private static Set<String> lobbyVisitors(DayBucket bucket) {
+        if (bucket == null || bucket.users == null) return Collections.emptySet();
+        Map<String, Set<String>> modes = bucket.users.get(Stage.LOBBY_ENTER.key);
+        if (modes == null || modes.isEmpty()) return Collections.emptySet();
+        Set<String> visitors = new HashSet<>();
+        for (Set<String> identities : modes.values()) {
+            if (identities != null) visitors.addAll(identities);
+        }
+        return visitors;
     }
 
     private static List<Map<String, Object>> stageRows(Map<String, Set<String>> users,
@@ -477,6 +576,10 @@ public class ProductAnalyticsService {
                 "进入大厅 = 完成大厅身份绑定；选择玩法 = 提交带玩法的对局请求；成功入座 = 服务端接受并入座",
                 "开局/完局/再来一局 = 服务端实际开始、结束及同一房间再开，前端无法伪造",
                 "推荐曝光 = 服务端实际返回推荐；推荐入座/开局/完局只统计 entryMode=RECOMMENDED 的真实服务端事件",
+                "社交互动按窗口汇总事件次数，非去重人数；房间聊天仅统计通过成员、禁言、清洗和限流检查的消息，不保存内容或身份",
+                "约战邀请仅统计服务端成功创建的邀请，不代表异步推送送达；约战开局仅在实际成功后每局计一次，拒绝和重复请求不计",
+                "社交指标从此版本上线后采集，旧历史不回填；邀请与开局可能跨窗口，不能直接计算转化率或据此认定回访提升",
+                "大厅 D1/D7 回访 = 每日大厅访客中在次日/第 7 日再次进入大厅的比例，不要求完成对局；缺失目标日数据、未成熟或每日去重上限达到 10000 时显示为空",
                 "等待时长仅统计快速匹配、创建房间与房号加入，不含人机、组队和约战",
                 "匹配失败率 = 被服务端拒绝的入房请求 /（成功入座 + 被拒请求）",
                 "模式由客户端入口声明，服务端再按房间事实校正：只要座位上有电脑就归为人机"
@@ -537,6 +640,13 @@ public class ProductAnalyticsService {
     }
 
     public void flush() {
+        synchronized (flushLock) {
+            flushSnapshot();
+        }
+    }
+
+    /** flushLock 保护完整写入顺序；事件锁仅用于快照，文件 IO 不阻塞事件计数。 */
+    private void flushSnapshot() {
         Map<LocalDate, String> payload = new LinkedHashMap<>();
         synchronized (this) {
             if (dirtyDays.isEmpty()) return;
@@ -682,6 +792,9 @@ public class ProductAnalyticsService {
         Map<String, Integer> matchFailReasons = new LinkedHashMap<>();
         int reconnectSuccess;
         int reconnectFailure;
+        int roomChatMessages;
+        int duelInvites;
+        int duelStarts;
 
         /** 兼容手工编辑/旧文件：把 null 补成空结构，避免一次损坏拖垮整日统计。 */
         void normalize() {

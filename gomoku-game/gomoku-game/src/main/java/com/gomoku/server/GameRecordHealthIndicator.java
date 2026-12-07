@@ -19,6 +19,7 @@ public class GameRecordHealthIndicator implements HealthIndicator {
         Map<String, Object> status = records.getStorageStatus();
         boolean ready = Boolean.TRUE.equals(status.get("ready"));
         boolean failed = ((Number) status.get("failedRecords")).longValue() > 0;
-        return (ready && !failed ? Health.up() : Health.down()).withDetails(status).build();
+        boolean stalled = Boolean.TRUE.equals(status.get("stalled"));
+        return (ready && !failed && !stalled ? Health.up() : Health.down()).withDetails(status).build();
     }
 }

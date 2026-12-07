@@ -513,6 +513,7 @@ public class FlightChessBoard implements BoardGameEngine {
     }
 
     public int getPlayerCount() { return playerCount; }
+    @Override public boolean isActive(int side) { return side >= 1 && side <= playerCount && !eliminated[side]; }
     public int getDice() { return dice; }
     public int getPiecePosition(int side, int piece) { return positions[side][piece]; }
     public boolean isPieceFinished(int side, int piece) { return positions[side][piece] >= HOME_POS; }

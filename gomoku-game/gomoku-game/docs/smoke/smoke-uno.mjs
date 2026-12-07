@@ -37,6 +37,7 @@ async function connect() {
 async function join(client, name, room, count = 4) {
   const response = await fetch(REST + '/api/guest', { method: 'POST' }); assert.ok(response.ok);
   const identity = await response.json();
+  client.token = identity.token;
   client.send({ type: 'JOIN', gameType: 'UNO', playerName: name, guestToken: identity.token, playerCount: count,
     ...(room ? { roomId: room } : { createRoom: true }) });
   await until(() => !!client.room, '入座');
@@ -75,7 +76,7 @@ try {
     if (!events.reconnected && actor.view.drawnPendingSide === actor.side) {
       const old = actor, side = actor.side, before = publicState(actor.view); old.socket.close();
       await until(() => old.socket.readyState === WebSocket.CLOSED, '真实断开');
-      actor = await connect(); actor.send({ type: 'RECONNECT', sessionId: old.session });
+      actor = await connect(); actor.token = old.token; actor.send({ type: 'RECONNECT', sessionId: old.session, guestToken: actor.token });
       await until(() => actor.view && actor.side === side, '恢复摸牌决定');
       assert.deepEqual(publicState(actor.view), before);
       players[players.indexOf(old)] = actor; events.reconnected = true;
@@ -123,7 +124,10 @@ try {
   const detail = await (await fetch(REST + '/api/games/' + record.id)).json();
   check('持久化保留四席参与者与完整新格式行动', detail.participants.length === 4 && JSON.stringify(detail.moveHistory) === JSON.stringify(history));
   check('多人局不计双人ELO', detail.participants.every(p => p.eloChange === 0));
-  for (const client of [...players,spectator]) client.send({ type: 'LEAVE' });
+  // 不同连接的 LEAVE 没有全局顺序；观众先退干净，避免把正常解散通知记作协议错误。
+  spectator.send({ type: 'LEAVE' }); spectator.socket.close();
+  await until(() => spectator.socket.readyState === WebSocket.CLOSED, '观众完成退房');
+  for (const client of players) client.send({ type: 'LEAVE' });
   const human = await connect(); await join(human, 'UNO八席人机', null, 8);
   for (let i = 0; i < 7; i++) { human.send({ type: 'ADD_AI', data: '6' }); await sleep(400); }
   await until(() => human.view?.players?.length === 8, '八席人机开局');
@@ -139,7 +143,8 @@ try {
   check('八席困难人机完整自然终局而非等待超时',human.result && human.view.over
     && (human.result.winner==='draw' ? human.result.moveHistory.length>=300 : human.result.moveHistory.at(-1)[5]===1));
   check('八席完整棋谱与逐手效果同样对齐',human.result.moveHistory.length===human.seq && human.result.moveEffects.length===human.seq);
-  check('全程没有非预期协议错误', clients.every(c => c.errors.length === 0));
+  const unexpectedErrors = clients.filter(c => c.errors.length).map(c => ({ room: c.room, side: c.side, errors: c.errors }));
+  check('全程没有非预期协议错误: ' + JSON.stringify(unexpectedErrors), unexpectedErrors.length === 0);
   console.log('[uno] observed ' + JSON.stringify(events));
   console.log('[uno] PASS ' + passed + '/' + passed);
 } catch (error) { console.error('[uno] FAIL', error.stack); process.exitCode = 1; }

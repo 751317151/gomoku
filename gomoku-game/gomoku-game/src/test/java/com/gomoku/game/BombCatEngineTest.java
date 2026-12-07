@@ -53,10 +53,17 @@ class BombCatEngineTest {
         assertEquals(3, ((List<?>) mine.get("peekCards")).size());
         Map<?, ?> other = (Map<?, ?>) engine.getViewState(2);
         assertEquals(0, ((List<?>) other.get("peekCards")).size());
+        assertEquals(3, engine.getPeekCards(1).size());
+        assertTrue(engine.getPeekCards(2).isEmpty(), "其他座位不能通过辅助接口读取预知结果");
+        engine.getPeekCards(1).clear();
+        assertEquals(3, engine.getPeekCards(1).size(), "预知结果必须以副本返回");
 
         assertTrue(engine.applyMove(MoveCommand.action(BombCatEngine.DRAW_ACTION), 1));
         assertEquals(engine.getPendingReinsertSide(), 1);
         assertEquals(1, engine.getCurrentTurn());
+        assertTrue(engine.getPeekCards(1).isEmpty(), "抽牌进入拆弹阶段后旧预知必须失效");
+        Map<?, ?> pending = (Map<?, ?>) engine.getViewState(1);
+        assertTrue(((List<?>) pending.get("peekCards")).isEmpty(), "拆弹阶段不能继续显示过期预知");
         assertTrue(engine.applyMove(MoveCommand.action(BombCatEngine.REINSERT_BOTTOM), 1));
         assertEquals(2, engine.getCurrentTurn());
         assertFalse(engine.isOver());

@@ -28,10 +28,10 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -63,6 +63,18 @@ public class GameRecordService {
     private static final int MAX_INDEX_ENTRIES = 5000;
     /** 单局棋谱超过该手数就不再存棋谱（只留元信息），避免单文件过大 */
     private static final int MAX_STORED_MOVES = 600;
+    /**
+     * 吹牛骰最多 40 颗骰，每轮至多 6T 次加注和 1 次开盅/退出，随后总骰数严格减少。
+     * 因而完整对局最多 sum(T=2..40, 6T+1)=4953 手；独立限额保留合法长局，
+     * 同时不放宽其他玩法的 600 手保护。
+     */
+    private static final int MAX_STORED_LIARS_DICE_MOVES = 6000;
+    /** 停机时同步排空归档队列的上限，覆盖短暂锁争用与磁盘抖动。 */
+    private static final long SHUTDOWN_DRAIN_TIMEOUT_MS = 15_000L;
+    /** 测试需要覆盖写入线程最长 30 秒的退避重试，并留出慢磁盘余量。 */
+    private static final long TEST_FLUSH_TIMEOUT_MS = 45_000L;
+    /** 超过该时长仍未落盘时，健康检查应摘除实例并触发告警。 */
+    static final long PENDING_HEALTH_TIMEOUT_MS = TimeUnit.SECONDS.toMillis(30);
 
     private final Path baseDir;
     private final Path indexPath;
@@ -77,11 +89,13 @@ public class GameRecordService {
     private static final class PendingRecord {
         final GameRecord detail;
         final GameRecord summary;
+        final long enqueuedAt;
         boolean journaled;
         int failures;
         PendingRecord(GameRecord detail) {
             this.detail = detail;
             this.summary = stripMoves(detail);
+            this.enqueuedAt = System.currentTimeMillis();
         }
     }
 
@@ -124,15 +138,42 @@ public class GameRecordService {
 
     @PreDestroy
     public void shutdown() {
-        if (!awaitPending(3000)) logger.error("停机时仍有对局尚未持久化：{}", getStorageStatus());
-        writer.shutdown();
+        if (writer.isShutdown()) return;
+        // 先取消未来退避任务，避免 shutdown 等待期间又排入新的 drain。
+        writer.shutdownNow();
+        // 让当前 writer 尽快退出；剩余队列由当前线程在有界窗口内同步排空。
         try {
-            if (!writer.awaitTermination(3, TimeUnit.SECONDS)) {
-                writer.shutdownNow();
-            }
+            writer.awaitTermination(500, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
-            writer.shutdownNow();
             Thread.currentThread().interrupt();
+        }
+        drainPendingDuringShutdown();
+        if (!awaitPending(0)) logger.error("停机时仍有对局尚未持久化：{}", getStorageStatus());
+    }
+
+    private void drainPendingDuringShutdown() {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(SHUTDOWN_DRAIN_TIMEOUT_MS);
+        while (System.nanoTime() < deadline) {
+            PendingRecord next;
+            synchronized (this) {
+                if (pending.isEmpty()) return;
+                next = pending.values().iterator().next();
+            }
+            try {
+                writeToDisk(next);
+                synchronized (this) {
+                    pending.remove(next.summary.getId());
+                    notifyAll();
+                }
+            } catch (IOException | RuntimeException e) {
+                synchronized (this) { next.failures++; }
+                if (System.nanoTime() >= deadline) return;
+                try { Thread.sleep(100L); }
+                catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
         }
     }
 
@@ -154,7 +195,9 @@ public class GameRecordService {
         // 内存会随对局数线性增长（5000 条 × 数十 KB 就是数百 MB）。
         GameRecord detail = stripMoves(record);
         detail.setInitialBoard(copyBoard(record.getInitialBoard()));
-        if (record.getMoveHistory() != null && record.getMoveHistory().size() <= MAX_STORED_MOVES) {
+        int moveLimit = GameType.LIARS_DICE.name().equals(record.getGameType())
+                ? MAX_STORED_LIARS_DICE_MOVES : MAX_STORED_MOVES;
+        if (record.getMoveHistory() != null && record.getMoveHistory().size() <= moveLimit) {
             detail.setMoveHistory(copyMoves(record.getMoveHistory()));
             if (record.getMoveEffects() != null) {
                 List<List<int[]>> effects = new ArrayList<>();
@@ -239,34 +282,42 @@ public class GameRecordService {
 
     /** 单线程保序：详情原子替换 → 摘要日志强制落盘 → 索引事务。重启可从日志补齐索引。 */
     private void writeToDisk(PendingRecord accepted) throws IOException {
-        if (!accepted.journaled) {
-            Files.createDirectories(baseDir);
-            Path detail = baseDir.resolve(accepted.detail.getId() + ".json");
-            Path temporary = detail.resolveSibling(detail.getFileName() + ".tmp");
-            byte[] json = gson.toJson(accepted.detail).getBytes(StandardCharsets.UTF_8);
-            try (FileChannel output = FileChannel.open(temporary, StandardOpenOption.CREATE,
-                    StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
-                writeFully(output, ByteBuffer.wrap(json)); output.force(true);
-            }
-            try { Files.move(temporary, detail, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
-            catch (AtomicMoveNotSupportedException e) { Files.move(temporary, detail, StandardCopyOption.REPLACE_EXISTING); }
-            // 若上一次崩溃留下半行，先隔开，不能让下一局粘到损坏行后也变得不可恢复。
-            try (FileChannel output = FileChannel.open(indexPath, StandardOpenOption.CREATE,
-                    StandardOpenOption.READ, StandardOpenOption.WRITE)) {
-                long size = output.size();
-                if (size > 0) {
-                    ByteBuffer last = ByteBuffer.allocate(1); output.position(size - 1); output.read(last);
-                    output.position(size);
-                    if (last.array()[0] != '\n') writeFully(output, ByteBuffer.wrap(new byte[] {'\n'}));
+        archive.withProcessWriteLock(() -> {
+            if (!accepted.journaled) {
+                // 多进程重试同一 recordId 时，SQLite 唯一键只能防止索引重复，
+                // 不能阻止 index.jsonl 被再次追加；在同一进程锁内先检查已提交摘要。
+                if (archive.contains(accepted.summary.getId())) {
+                    accepted.journaled = true;
+                    return;
                 }
-                output.position(output.size());
-                writeFully(output, ByteBuffer.wrap((gson.toJson(accepted.summary) + "\n").getBytes(StandardCharsets.UTF_8)));
-                output.force(true);
+                Files.createDirectories(baseDir);
+                Path detail = baseDir.resolve(accepted.detail.getId() + ".json");
+                Path temporary = detail.resolveSibling(detail.getFileName() + ".tmp");
+                byte[] json = gson.toJson(accepted.detail).getBytes(StandardCharsets.UTF_8);
+                try (FileChannel output = FileChannel.open(temporary, StandardOpenOption.CREATE,
+                        StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+                    writeFully(output, ByteBuffer.wrap(json)); output.force(true);
+                }
+                try { Files.move(temporary, detail, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
+                catch (AtomicMoveNotSupportedException e) { Files.move(temporary, detail, StandardCopyOption.REPLACE_EXISTING); }
+                // 若上一次崩溃留下半行，先隔开，不能让下一局粘到损坏行后也变得不可恢复。
+                try (FileChannel output = FileChannel.open(indexPath, StandardOpenOption.CREATE,
+                        StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+                    long size = output.size();
+                    if (size > 0) {
+                        ByteBuffer last = ByteBuffer.allocate(1); output.position(size - 1); output.read(last);
+                        output.position(size);
+                        if (last.array()[0] != '\n') writeFully(output, ByteBuffer.wrap(new byte[] {'\n'}));
+                    }
+                    output.position(output.size());
+                    writeFully(output, ByteBuffer.wrap((gson.toJson(accepted.summary) + "\n").getBytes(StandardCharsets.UTF_8)));
+                    output.force(true);
+                }
+                accepted.journaled = true;
             }
-            accepted.journaled = true;
-        }
-        archive.insert(accepted.summary);
-        archive.markJournaled(Files.size(indexPath));
+            archive.insertWithinProcessLock(accepted.summary);
+            archive.markJournaledWithinProcessLock(Files.size(indexPath));
+        });
     }
 
     private static void writeFully(FileChannel output, ByteBuffer bytes) throws IOException {
@@ -287,6 +338,9 @@ public class GameRecordService {
         copy.setEventId(src.getEventId());
         copy.setEventTitle(src.getEventTitle());
         copy.setEventXpPercent(src.getEventXpPercent());
+        if (src.getTerminalInactiveSides() != null) {
+            copy.setTerminalInactiveSides(new ArrayList<>(src.getTerminalInactiveSides()));
+        }
         List<GameRecord.Participant> participants = new ArrayList<>();
         for (GameRecord.Participant source : src.getParticipants()) {
             GameRecord.Participant participant = new GameRecord.Participant(source.getPlayerId(), source.getName(),
@@ -753,6 +807,9 @@ public class GameRecordService {
             view.put("reason", r.getReason());
             view.put("moveCount", r.getMoveCount());
             view.put("ranked", r.isRanked());
+            if (r.getTerminalInactiveSides() != null && !r.getTerminalInactiveSides().isEmpty()) {
+                view.put("terminalInactiveSides", new ArrayList<>(r.getTerminalInactiveSides()));
+            }
             if (r.getEventId() != null) {
                 view.put("eventId", r.getEventId());
                 view.put("eventTitle", r.getEventTitle());
@@ -785,7 +842,9 @@ public class GameRecordService {
 
     /** 便于测试：等待所有待写任务落盘 */
     public void flushForTest() {
-        if (!awaitPending(10000)) throw new IllegalStateException("对局存档队列未在时限内清空");
+        if (!awaitPending(TEST_FLUSH_TIMEOUT_MS)) {
+            throw new IllegalStateException("对局存档队列未在时限内清空：" + getStorageStatus());
+        }
     }
 
     private synchronized boolean awaitPending(long timeoutMs) {
@@ -802,7 +861,13 @@ public class GameRecordService {
     /** 只报告数量，不暴露身份或对局明细；持久化失败时健康检查应及时变红。 */
     public synchronized Map<String, Object> getStorageStatus() {
         long failed = pending.values().stream().filter(record -> record.failures > 0).count();
-        return Map.of("ready", initialized, "pendingRecords", pending.size(), "failedRecords", failed);
+        long now = System.currentTimeMillis();
+        long oldestAge = pending.values().stream()
+                .mapToLong(record -> Math.max(0L, now - record.enqueuedAt))
+                .max().orElse(0L);
+        boolean stalled = oldestAge >= PENDING_HEALTH_TIMEOUT_MS;
+        return Map.of("ready", initialized, "pendingRecords", pending.size(),
+                "failedRecords", failed, "oldestPendingAgeMs", oldestAge, "stalled", stalled);
     }
 
     /** 便于测试：直接从 map 里查某玩家的记录条数 */

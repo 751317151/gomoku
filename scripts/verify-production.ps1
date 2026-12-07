@@ -167,6 +167,7 @@ try {
     $entries = & docker run --rm -v "${taskRoot}:/backup" alpine tar tzf "/backup/target/$backupLeaf"
     if ($LASTEXITCODE -ne 0) { throw '无法读取备份归档' }
     if (-not ($entries -match 'games/archive\.sqlite')) { throw '备份缺少 games/archive.sqlite' }
+    if (-not ($entries -match 'games/archive\.sqlite\.lock')) { throw '备份缺少 games/archive.sqlite.lock' }
     if (-not ($entries -match 'games/index\.jsonl')) { throw '备份缺少 games/index.jsonl' }
     Write-Host 'PASS 备份包含 SQLite 索引与可重放日志'
     if (-not (Wait-AppHealthy "http://127.0.0.1:$HttpPort")) { throw '备份后重启健康检查超时' }
@@ -177,8 +178,8 @@ try {
     Run-Check '解压备份到新卷' {
         & docker run --rm -v "${restoreVolume}:/data" -v "${taskRoot}:/backup" alpine tar xzf "/backup/target/$backupLeaf" -C /data
     }
-    & docker run --rm -v "${restoreVolume}:/data" alpine sh -c 'test -f /data/games/archive.sqlite && test -f /data/games/index.jsonl'
-    if ($LASTEXITCODE -ne 0) { throw '恢复卷缺少 archive.sqlite 或 index.jsonl' }
+    & docker run --rm -v "${restoreVolume}:/data" alpine sh -c 'test -f /data/games/archive.sqlite && test -f /data/games/archive.sqlite.lock && test -f /data/games/index.jsonl'
+    if ($LASTEXITCODE -ne 0) { throw '恢复卷缺少 archive.sqlite、archive.sqlite.lock 或 index.jsonl' }
     Run-Check '从备份启动新容器' {
         & docker run -d --name $restoreContainer -p "$($HttpPort + 10):9000" -p "$($WsPort + 10):9001" `
             -v "${restoreVolume}:/app/data" --read-only --tmpfs /tmp:size=64m,exec `

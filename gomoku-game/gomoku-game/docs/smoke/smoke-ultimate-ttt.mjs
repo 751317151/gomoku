@@ -61,6 +61,7 @@ async function guestJoin(client, name, room) {
   const response = await fetch(REST + '/api/guest', { method: 'POST' });
   assert.ok(response.ok);
   const identity = await response.json();
+  client.token = identity.token;
   client.send({ type: 'JOIN', gameType: 'ULTIMATE_TTT', playerName: name,
     guestToken: identity.token, playerCount: 2, ...(room ? { roomId: room } : { createRoom: true }) });
 }
@@ -94,10 +95,12 @@ try {
 
   const session = circle.session;
   const circleId = circle.id;
+  const circleToken = circle.token;
   circle.socket.close();
   await until(() => circle.socket.readyState === WebSocket.CLOSED, '断开圈方');
   circle = await connect();
-  circle.send({ type: 'RECONNECT', sessionId: session });
+  circle.token = circleToken;
+  circle.send({ type: 'RECONNECT', sessionId: session, guestToken: circle.token });
   await until(() => circle.view && circle.side === 2, '圈方重连');
   check('重连保留身份座位和权威手数', circle.id === circleId && circle.seq === 2);
   check('重连后仍限制正确的小盘', circle.view.nextBoard === 0 && circle.view.legalMoves.length === 9);

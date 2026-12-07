@@ -122,15 +122,32 @@ async function run() {
   await sleep(250);
   check('非当前回合玩家的抽牌被拒绝', invalid.seq === beforeSeq, {before: beforeSeq, after: invalid.seq});
 
-  // 打出一张非拆弹行动牌；如果随机没有可出牌就直接抽牌。
-  const actionable = actor.view.players.find(p => p.side === actor.stone).hand.find(c => c.playable && c.type !== 'DEFUSE');
-  if (actionable) {
-    actor.sendMove(actionable.index);
-    await until(() => actor.seq > beforeSeq, '行动牌提交');
-    check('出牌后行动序号由服务端推进', actor.seq === beforeSeq + 1);
-  } else {
+  // 优先实际打出预知，验证真实 WS 的逐视角裁剪；若随机起手没有预知，
+  // 回退到普通行动，避免把这项隐私回归建立在牌序概率上。
+  const myHand = () => actor.view.players.find(p => p.side === actor.stone)?.hand || [];
+  const seeFuture = myHand().find(c => c.playable && c.type === 'SEE_FUTURE');
+  let consumedDraw = false;
+  if (seeFuture) {
+    actor.sendMove(seeFuture.index);
+    await until(() => actor.seq > beforeSeq && actor.view.peekCards?.length > 0, '预知结果');
+    check('预知结果只返回给本人', actor.view.peekCards.length > 0 && players.filter(p => p !== actor).every(p => (p.view.peekCards || []).length === 0));
+    const peekSeq = actor.seq;
     actor.sendMove(100);
-    await until(() => actor.seq > beforeSeq, '抽牌提交');
+    await until(() => actor.seq > peekSeq, '预知后的抽牌');
+    check('抽牌后旧预知立即失效', (actor.view.peekCards || []).length === 0);
+    consumedDraw = true;
+  } else {
+    // 打出一张非拆弹行动牌；如果随机没有可出牌就直接抽牌。
+    const actionable = myHand().find(c => c.playable && c.type !== 'DEFUSE');
+    if (actionable) {
+      actor.sendMove(actionable.index);
+      await until(() => actor.seq > beforeSeq, '行动牌提交');
+      check('出牌后行动序号由服务端推进', actor.seq === beforeSeq + 1);
+    } else {
+      actor.sendMove(100);
+      await until(() => actor.seq > beforeSeq, '抽牌提交');
+      consumedDraw = true;
+    }
   }
 
   // 如果抽到炸弹，AI/真人必须先完成秘密放回，不能静默卡死。
@@ -139,6 +156,9 @@ async function run() {
     actor.sendMove(111);
     await until(() => actor.view.pendingReinsertSide === 0, '炸弹放回');
     check('放回炸弹不会公开具体牌名', !String(actor.view.log).includes('抽到炸弹并出局'));
+  }
+  if (consumedDraw) {
+    check('抽牌/拆弹完成后不会保留过期预知', (actor.view.peekCards || []).length === 0);
   }
 
   check('牌库顺序没有出现在任何同步视图', players.every(p => !('deckOrder' in p.view)));

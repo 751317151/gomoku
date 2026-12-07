@@ -10,6 +10,8 @@ spring:
 netty:
   port: 9001
   idle-timeout: 120
+  # 同一公网出口的并发 WebSocket 上限；共享 NAT/压测环境可按实际规模覆盖，默认保持 16。
+  max-connections-per-ip: 16
   # 反向代理（Caddy/Nginx）使用 /ws；本地仍可直接连 ws://localhost:9001/
   ws-path: /ws
   # 仅当 9001 端口只对受信反向代理开放时开启；开启后会读取 X-Forwarded-For。

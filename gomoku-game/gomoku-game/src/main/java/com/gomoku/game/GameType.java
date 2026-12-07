@@ -44,7 +44,11 @@ public enum GameType {
     /** 终极井字棋：局部落点指定对手小盘，三个小盘连线获胜 */
     ULTIMATE_TTT("终极井字棋", 9, 9, true),
     /** 点格棋：2–4 人画边围格，完成格子得分并继续行动 */
-    DOTS_BOXES("点格棋", 9, 9, true, 2, 4, 2);
+    DOTS_BOXES("点格棋", 9, 9, true, 2, 4, 2),
+    /** 骰盅吹牛：暗骰叫注与公开质疑，逐轮失骰淘汰 */
+    LIARS_DICE("骰盅吹牛", 0, 0, false, 2, 8, 4),
+    /** 战舰：双方同步秘密布舰，之后轮流搜索海域并击沉对手舰队。 */
+    BATTLESHIP("战舰", 10, 10, true);
 
     private final String displayName;
     private final int rows;

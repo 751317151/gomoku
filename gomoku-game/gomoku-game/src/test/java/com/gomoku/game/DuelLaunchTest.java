@@ -46,6 +46,16 @@ class DuelLaunchTest {
         return channel;
     }
 
+    private GameRoom finishedDuel(String first, String second) {
+        EmbeddedChannel a = online(first);
+        EmbeddedChannel b = online(second);
+        GameRoom room = rooms.joinGame(a, first, null, GameType.GOMOKU, null, null, true);
+        rooms.joinGame(b, second, room.getRoomId(), GameType.GOMOKU);
+        room.surrender(rooms.getPlayer(a));
+        assertEquals(GameRoom.State.FINISHED, room.getState());
+        return room;
+    }
+
     private void assertNoRoom() {
         assertEquals(0, ((Number) rooms.getStats().get("totalRooms")).intValue());
     }
@@ -143,6 +153,53 @@ class DuelLaunchTest {
         assertEquals("a", rooms.getPlayer(a).getIdentityId());
         assertEquals("BALANCED", rooms.getPlayer(a).getDeck());
         assertSame(room, rooms.getRoomByPlayer(rooms.getPlayer(a)));
+    }
+
+    @Test
+    void sameFinishedRoomCanLaunchPostgameDuelAndReleaseBothSeats() {
+        GameRoom finished = finishedDuel("a", "b");
+        EmbeddedChannel a = channels.get(0);
+        EmbeddedChannel b = channels.get(1);
+        rooms.validateDuelPlayers("a", "b", id -> false);
+        assertEquals(2, finished.getPlayerCount(), "发邀请不能提前拆掉结算页");
+
+        GameRoom next = rooms.startDuelGame("a", "b", GameType.GOMOKU, id -> false);
+        assertEquals(GameRoom.State.PLAYING, next.getState());
+        assertNotSame(finished, next);
+        assertEquals(0, finished.getPlayerCount());
+        assertSame(next, rooms.getRoomByPlayer(rooms.getPlayer(a)));
+        assertSame(next, rooms.getRoomByPlayer(rooms.getPlayer(b)));
+        assertEquals(1, ((Number) rooms.getStats().get("totalRooms")).intValue());
+    }
+
+    @Test
+    void postgameDuelRejectsPlayersFromDifferentRoomsOrMultiplayerResult() {
+        EmbeddedChannel a = online("a");
+        EmbeddedChannel b = online("b");
+        EmbeddedChannel c = online("c");
+        GameRoom first = rooms.joinGame(a, "a", null, GameType.GOMOKU, null, null, true);
+        rooms.joinGame(b, "b", first.getRoomId(), GameType.GOMOKU);
+        first.surrender(rooms.getPlayer(a));
+
+        GameRoom other = rooms.joinGame(c, "c", null, GameType.GOMOKU, null, null, true);
+        DuelService.DuelException different = assertThrows(DuelService.DuelException.class,
+                () -> rooms.startDuelGame("a", "c", GameType.GOMOKU, id -> false));
+        assertEquals("CONFLICT", different.getCode());
+        assertSame(first, rooms.getRoomByPlayer(rooms.getPlayer(a)));
+        assertSame(other, rooms.getRoomByPlayer(rooms.getPlayer(c)));
+
+        EmbeddedChannel d = online("d");
+        EmbeddedChannel e = online("e");
+        GameRoom multi = rooms.joinGame(d, "d", null, GameType.HIGH_CARD, null, null, true, 3);
+        rooms.joinGame(e, "e", multi.getRoomId(), GameType.HIGH_CARD);
+        rooms.joinGame(c, "c", multi.getRoomId(), GameType.HIGH_CARD);
+        multi.surrender(rooms.getPlayer(d));
+        multi.surrender(rooms.getPlayer(e));
+        assertEquals(GameRoom.State.FINISHED, multi.getState());
+        DuelService.DuelException multiplayer = assertThrows(DuelService.DuelException.class,
+                () -> rooms.startDuelGame("d", "e", GameType.HIGH_CARD, id -> false));
+        assertEquals("CONFLICT", multiplayer.getCode());
+        assertSame(multi, rooms.getRoomByPlayer(rooms.getPlayer(d)));
     }
 
     @Test

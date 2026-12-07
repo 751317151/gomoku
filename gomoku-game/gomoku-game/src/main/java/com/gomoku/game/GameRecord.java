@@ -46,6 +46,8 @@ public class GameRecord {
     private List<int[]> moveHistory;
     /** 与 moveHistory 对齐的每手盘面变化（提子/翻转/移动） */
     private List<List<int[]>> moveEffects;
+    /** 点格棋、飞行棋公开复盘用的终局离场座位号；不存放完整引擎视图，避免泄露隐藏信息。 */
+    private List<Integer> terminalInactiveSides;
     /**
      * 随机开局玩法的初始盘面（暗棋等）；固定开局为 null。
      * 没有它，复盘只能从模块默认空盘重建，暗棋会丢失全部底牌位置。
@@ -174,6 +176,9 @@ public class GameRecord {
 
     public List<List<int[]>> getMoveEffects() { return moveEffects; }
     public void setMoveEffects(List<List<int[]>> moveEffects) { this.moveEffects = moveEffects; }
+
+    public List<Integer> getTerminalInactiveSides() { return terminalInactiveSides; }
+    public void setTerminalInactiveSides(List<Integer> terminalInactiveSides) { this.terminalInactiveSides = terminalInactiveSides; }
 
     public int[][] getInitialBoard() { return initialBoard; }
     public void setInitialBoard(int[][] initialBoard) { this.initialBoard = initialBoard; }

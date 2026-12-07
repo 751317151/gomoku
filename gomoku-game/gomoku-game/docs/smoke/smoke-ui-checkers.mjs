@@ -2,8 +2,9 @@
 // 1) 大厅能看到并筛选出跳棋；
 // 2) 规则弹层内容正确；
 // 3) 通过真实鼠标坐标完成「选子 → 点目标」并收到服务端落子；
-// 4) 强制吃子提示与合法落点提示可见；
-// 5) 390px 手机布局无横向溢出，画布可点击。
+// 4) 观战端能显示服务端和棋进度，并随真实走子同步；
+// 5) 强制吃子提示与合法落点提示可见；
+// 6) 390px 手机布局无横向溢出，画布可点击。
 // 需要服务端 19000/19001 与 headless Chrome CDP（默认 9347）。
 const CDP_PORT = process.env.CDP_PORT || 9347;
 const APP = process.env.APP_URL || 'http://127.0.0.1:19000/';
@@ -12,6 +13,7 @@ const WS_URL = process.env.WS_URL || 'ws://127.0.0.1:19001';
 const OUT = process.env.OUT_DIR || 'target/checkers-validation/shots';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let passed = 0, failed = 0;
+let spectatorCdp = null, spectatorTargetId = null;
 function check(name, cond, detail) {
   if (cond) { passed++; console.log('[ui-checkers] PASS ' + name); }
   else { failed++; console.error('[ui-checkers] FAIL ' + name + (detail ? ' :: ' + JSON.stringify(detail) : '')); }
@@ -97,8 +99,10 @@ class Cdp {
   await until(() => cdp.eval("gameState==='LOBBY' && !!guestToken && ws.readyState===1"), '进入大厅');
 
   // 分类筛选必须包含跳棋。
+  await until(() => cdp.eval("Array.from(document.querySelectorAll('#game-categories .game-category'))"
+    + ".some(b=>b.textContent.trim()==='棋盘')"), '玩法分类加载');
   await cdp.eval("Array.from(document.querySelectorAll('#game-categories .game-category'))"
-    + ".find(b=>b.textContent==='棋盘').click()");
+    + ".find(b=>b.textContent.trim()==='棋盘').click()");
   const boardCards = await cdp.eval("Array.from(document.querySelectorAll('#game-selector .game-card'))"
     + ".map(c=>c.dataset.gameType)");
   check('棋盘分类包含西洋跳棋', boardCards.includes('CHECKERS'), boardCards);
@@ -115,6 +119,8 @@ class Cdp {
   check('规则标题与玩法一致', rules.title.includes('西洋跳棋'), rules);
   check('规则说明强制吃子、连吃与升王', rules.text.includes('必须吃') && rules.text.includes('连吃')
     && rules.text.includes('升为王'), rules.text);
+  check('规则说明连续 80 个无进展半回合判和',
+    rules.text.includes('连续 80 个半回合没有吃子或升王时，判为和棋。'), rules.text);
   check('规则显示 45 秒步时与 2 人', rules.meta.includes('45 秒') && rules.meta.includes('2 人'), rules.meta);
   await cdp.shot('checkers-rules');
   await cdp.eval("document.getElementById('rules-close').click()");
@@ -123,8 +129,46 @@ class Cdp {
   await cdp.eval("document.querySelector('.game-card[data-game-type=\"CHECKERS\"]').click()");
   await cdp.eval("document.querySelector('.game-card[data-game-type=\"CHECKERS\"] [data-solo]').click()");
   await until(() => cdp.eval("document.getElementById('difficulty-dialog').classList.contains('show')"), '难度弹层');
-  await cdp.eval("document.querySelector('#difficulty-dialog .difficulty-opt[data-diff=\"2\"]').click()");
+  await cdp.eval("document.querySelector('#difficulty-dialog .difficulty-opt[data-diff=\"6\"]').click()");
   await until(() => cdp.eval("gameState==='PLAYING' && currentGameType==='CHECKERS'"), '跳棋人机开局', 15000);
+  const liveRoomId = await cdp.eval('roomId');
+  const spectatorGuest = await (await fetch(REST + '/api/guest', { method: 'POST' })).json();
+  spectatorCdp = await Cdp.connect(info.webSocketDebuggerUrl);
+  ({ targetId: spectatorTargetId } = await spectatorCdp.send('Target.createTarget', { url: 'about:blank' }, false));
+  spectatorCdp.sessionId = (await spectatorCdp.send('Target.attachToTarget',
+    { targetId: spectatorTargetId, flatten: true }, false)).sessionId;
+  await spectatorCdp.send('Page.enable');
+  await spectatorCdp.send('Runtime.enable');
+  await spectatorCdp.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `localStorage.setItem('gomoku_guest',${JSON.stringify(spectatorGuest.token)});`
+      + `localStorage.setItem('gomoku_onboarded','1');window.__errors=[];`
+      + `window.addEventListener('error',e=>window.__errors.push(String(e.message)));`
+      + `window.addEventListener('unhandledrejection',e=>window.__errors.push(String(e.reason)));`
+  });
+  await spectatorCdp.send('Emulation.setDeviceMetricsOverride', {
+    width: 1280, height: 900, deviceScaleFactor: 1, mobile: false
+  });
+  await spectatorCdp.send('Page.navigate', { url: APP });
+  await until(() => spectatorCdp.eval("typeof joinGame==='function'"), '观战页面加载');
+  await spectatorCdp.eval("document.getElementById('ws-url').value=" + JSON.stringify(WS_URL)
+    + ";document.getElementById('player-name').value='跳棋观众';joinGame();");
+  await until(() => spectatorCdp.eval("gameState==='LOBBY' && ws.readyState===1"), '观战者进入大厅');
+  await spectatorCdp.eval('spectateRoom(' + JSON.stringify(liveRoomId) + ",'CHECKERS')");
+  await until(() => spectatorCdp.eval("gameState==='SPECTATING' && currentGameType==='CHECKERS'"), '加入真实跳棋观战');
+  await until(() => spectatorCdp.eval("!document.getElementById('checkers-draw-progress').hidden"), '观战页和棋进度');
+  const realSpectatorDrawProgress = await spectatorCdp.eval("(()=>{const el=document.getElementById('checkers-draw-progress');return {state:gameState,visible:!el.hidden,text:el.textContent,quietTurns:rpgView?.quietTurns};})()");
+  check('真实观战页面显示服务端和棋进度', realSpectatorDrawProgress.state === 'SPECTATING'
+    && realSpectatorDrawProgress.visible && realSpectatorDrawProgress.quietTurns === 0
+    && realSpectatorDrawProgress.text.includes('0 / 80'), realSpectatorDrawProgress);
+  const initialDrawProgress = await cdp.eval("(()=>{const el=document.getElementById('checkers-draw-progress');return {visible:!el.hidden,text:el.textContent};})()");
+  check('开局显示 0 / 80 个半回合的和棋进度', initialDrawProgress.visible
+    && initialDrawProgress.text.includes('0 / 80') && initialDrawProgress.text.includes('吃子或升王后归零'), initialDrawProgress);
+  const updatedDrawProgress = await cdp.eval("(()=>{const originalView=rpgView;try{rpgView={...originalView,quietTurns:37};updateTurnStatus();const el=document.getElementById('checkers-draw-progress');return {visible:!el.hidden,text:el.textContent};}finally{rpgView=originalView;updateTurnStatus();}})()");
+  check('和棋进度随服务端视图更新', updatedDrawProgress.visible
+    && updatedDrawProgress.text.includes('37 / 80'), updatedDrawProgress);
+  const hiddenDrawProgress = await cdp.eval("(()=>{const oldType=currentGameType,oldState=gameState,oldView=rpgView;try{gameState='OVER';updateCheckersDrawProgress();const overHidden=document.getElementById('checkers-draw-progress').hidden;gameState='PLAYING';currentGameType='GOMOKU';updateCheckersDrawProgress();const otherGameHidden=document.getElementById('checkers-draw-progress').hidden;currentGameType='CHECKERS';rpgView={...oldView,quietTurns:-1};updateCheckersDrawProgress();const invalidCountHidden=document.getElementById('checkers-draw-progress').hidden;return {overHidden,otherGameHidden,invalidCountHidden};}finally{currentGameType=oldType;gameState=oldState;rpgView=oldView;updateTurnStatus();}})()");
+  check('非对局状态、其他玩法和无效计数均隐藏提示', hiddenDrawProgress.overHidden
+    && hiddenDrawProgress.otherGameHidden && hiddenDrawProgress.invalidCountHidden, hiddenDrawProgress);
   const initial = await cdp.eval("({myStone,currentTurn,gameState,rect:(()=>{const r=canvas.getBoundingClientRect();"
     + "return {left:r.left,top:r.top,width:r.width,height:r.height};})(),cell:GameModules.CHECKERS.cell,"
     + "pad:GameModules.CHECKERS.padding,canvasW:canvas.width,canvasH:canvas.height})");
@@ -150,7 +194,19 @@ class Cdp {
   await clickCell(4, 3);
   await until(() => cdp.eval("board[4][3]===11 && board[5][2]===0"), '走子同步', 8000);
   check('真实鼠标点击完成选子与落子', await cdp.eval("board[4][3]===11 && board[5][2]===0"));
-  check('AI 随后在真实房间内自动行动', await until(() => cdp.eval("currentTurn===1 || gameState==='OVER'"), 'AI 行动', 10000));
+  await until(() => spectatorCdp.eval('rpgView?.quietTurns === 1'), '观战端收到服务端无进展计数');
+  const spectatorAfterMove = await spectatorCdp.eval("(()=>{const el=document.getElementById('checkers-draw-progress');return {state:gameState,visible:!el.hidden,text:el.textContent,quietTurns:rpgView?.quietTurns};})()");
+  check('真实走子后观战端同步显示 1 / 80', spectatorAfterMove.state === 'SPECTATING'
+    && spectatorAfterMove.visible && spectatorAfterMove.quietTurns === 1
+    && spectatorAfterMove.text.includes('1 / 80'), spectatorAfterMove);
+  const postHumanDrawProgress = await cdp.eval("(()=>{const el=document.getElementById('checkers-draw-progress');return {visible:!el.hidden,text:el.textContent,quietTurns:rpgView?.quietTurns};})()");
+  check('真实落子后服务端无进展计数更新', postHumanDrawProgress.visible
+    && postHumanDrawProgress.quietTurns === 1 && postHumanDrawProgress.text.includes('1 / 80'), postHumanDrawProgress);
+  const afterHumanMoveSeq = await cdp.eval('moveSeq');
+  const aiActed = await until(() => cdp.eval('moveSeq > ' + afterHumanMoveSeq
+    + " && (currentTurn===1 || gameState==='OVER')"), '困难 AI 完成合法回应', 10000);
+  check('困难 AI 的真实房间行动推进并返回合法回合', aiActed && await cdp.eval(
+    "(currentTurn===1 || gameState==='OVER') && rpgView?.legalMoves?.length > 0"));
   await cdp.shot('checkers-desktop');
 
   // 手机布局与点击命中。
@@ -166,10 +222,14 @@ class Cdp {
   await cdp.shot('checkers-mobile');
 
   const errors = await cdp.eval("window.__errors || []");
-  check('页面无运行时异常', errors.length === 0 && cdp.errors.length === 0,
-    { page: errors, browser: cdp.errors });
+  const spectatorErrors = await spectatorCdp.eval("window.__errors || []");
+  check('玩家与观战页面无运行时异常', errors.length === 0 && spectatorErrors.length === 0
+    && cdp.errors.length === 0 && spectatorCdp.errors.length === 0,
+    { player: errors, spectator: spectatorErrors, browser: [...cdp.errors, ...spectatorCdp.errors] });
   console.log(failed ? `\n[ui-checkers] FAIL (${failed} failed, ${passed} passed)`
     : `\n[ui-checkers] PASS (${passed}/${passed})`);
+  if (spectatorTargetId) await spectatorCdp.send('Target.closeTarget', { targetId: spectatorTargetId }, false);
+  spectatorCdp?.ws.close();
   cdp.ws.close();
   process.exit(failed ? 1 : 0);
 })().catch(e => {

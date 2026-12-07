@@ -148,6 +148,45 @@ class Cdp {
   check('未完成任务显示进度而非按钮', await cdp.eval(
     "Array.from(document.querySelectorAll('#daily-progress .daily-item'))"
     + ".some(el => el.textContent.includes('旗开得胜') && !el.querySelector('.quest-claim'))"));
+  const expectedRules = [
+    { name: '组局开黑', desc: '今日完成 1 局 3 人以上对局' },
+    { name: '常来常往', desc: '连续活跃达到 3 天' }
+  ];
+  const inspectQuestRules = async width => {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width, height: width === 1280 ? 1000 : 844, deviceScaleFactor: 1, mobile: width !== 1280
+    });
+    const expression = '(() => { const expected=' + JSON.stringify(expectedRules) + ';'
+      + 'const rows=expected.map(item=>{const row=[...document.querySelectorAll("#daily-progress .daily-item")]'
+      + '.find(el=>el.querySelector(".daily-label")?.innerText.includes(item.name));'
+      + 'const rule=row?.querySelector(".daily-description"),rect=rule?.getBoundingClientRect(),card=row?.getBoundingClientRect();'
+      + 'const style=rule?getComputedStyle(rule):null;return {name:item.name,expected:item.desc,text:rule?.innerText.trim()||"",'
+      + 'visible:!!rule&&style.display!=="none"&&style.visibility!=="hidden"&&rect.width>0&&rect.height>0&&rule.getClientRects().length>0,'
+      + 'contained:!!rect&&!!card&&rect.left>=card.left-1&&rect.right<=card.right+1,'
+      + 'fits:!!rule&&rule.scrollWidth<=rule.clientWidth+1&&rule.scrollHeight<=rule.clientHeight+1,title:row?.title||""};});'
+      + 'return {width:innerWidth,scroll:document.documentElement.scrollWidth,rows};})()';
+    return cdp.eval(expression);
+  };
+  const desktopRules = await inspectQuestRules(1280);
+  check('桌面任务卡正文显示 3 人对局的完整条件', desktopRules.rows[0]?.visible
+    && desktopRules.rows[0]?.text === desktopRules.rows[0]?.expected
+    && desktopRules.rows[0]?.contained && desktopRules.rows[0]?.fits, JSON.stringify(desktopRules));
+  check('桌面任务卡正文显示连续活跃的完整条件', desktopRules.rows[1]?.visible
+    && desktopRules.rows[1]?.text === desktopRules.rows[1]?.expected
+    && desktopRules.rows[1]?.contained && desktopRules.rows[1]?.fits, JSON.stringify(desktopRules));
+  check('桌面每日任务没有横向溢出', desktopRules.scroll <= desktopRules.width + 1, JSON.stringify(desktopRules));
+  const mobileRules = await inspectQuestRules(390);
+  check('390px 任务卡正文显示 3 人对局的完整条件', mobileRules.rows[0]?.visible
+    && mobileRules.rows[0]?.text === mobileRules.rows[0]?.expected
+    && mobileRules.rows[0]?.contained && mobileRules.rows[0]?.fits, JSON.stringify(mobileRules));
+  check('390px 任务卡正文显示连续活跃的完整条件', mobileRules.rows[1]?.visible
+    && mobileRules.rows[1]?.text === mobileRules.rows[1]?.expected
+    && mobileRules.rows[1]?.contained && mobileRules.rows[1]?.fits, JSON.stringify(mobileRules));
+  check('390px 每日任务没有横向溢出', mobileRules.scroll <= mobileRules.width + 1, JSON.stringify(mobileRules));
+  await cdp.eval("document.getElementById('daily-progress').scrollIntoView({ block: 'center' })");
+  await sleep(300);
+  await cdp.shot(OUT + '/quests-mobile.png');
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 1000, deviceScaleFactor: 1, mobile: false });
   const xpBefore = await cdp.eval("document.getElementById('level-xp').textContent");
   await cdp.eval("document.getElementById('daily-progress').scrollIntoView({ block: 'center' })");
   await sleep(300);

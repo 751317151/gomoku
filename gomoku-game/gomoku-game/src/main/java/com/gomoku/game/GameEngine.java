@@ -48,6 +48,9 @@ public interface GameEngine {
     /** 多人玩法自行处理淘汰；false 表示房间应终止本局。 */
     default boolean forfeit(int side) { return false; }
 
+    /** 本局是否仍具参赛资格；与当前是否轮到行动不同，淘汰类引擎应覆盖。 */
+    default boolean isActive(int side) { return side > 0; }
+
     /** 重置到初始局面 */
     void reset();
 

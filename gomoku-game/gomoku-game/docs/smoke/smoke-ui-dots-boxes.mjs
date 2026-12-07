@@ -123,7 +123,7 @@ try {
   const rules=await desktop.eval('document.getElementById("rules-body").textContent');
   check('教程解释围格继续共享边与退出规则',rules.includes('第四条边')&&rules.includes('继续')&&rules.includes('两格')&&rules.includes('保留'));
   check('教程显示2至4人及独立30秒步时',await desktop.eval('document.getElementById("rules-meta").textContent.includes("2–4")&&document.getElementById("rules-meta").textContent.includes("30 秒")'));
-  check('点格首胜接入34项成就',await desktop.eval('(async()=>{const p=await(await fetch("/api/me/progress",{headers:{Authorization:"Bearer "+guestToken}})).json();return p.achievementsTotal===34&&p.achievements.some(a=>a.id==="mode-win-dots_boxes")})()'));
+  check('点格首胜接入成就目录',await desktop.eval('(async()=>{const p=await(await fetch("/api/me/progress",{headers:{Authorization:"Bearer "+guestToken}})).json();return p.achievementsTotal===p.achievements.length&&p.achievements.some(a=>a.id==="mode-win-dots_boxes")})()'));
   await desktop.eval('document.getElementById("rules-close").click();document.querySelector("[data-game-type=DOTS_BOXES]").click();createRoom()');
   await until(()=>desktop.eval('gameState==="WAITING"&&!!roomId'),'创建点格房');const room=await desktop.eval('roomId');
   await mobile.eval('joinSpecificRoom('+JSON.stringify(room)+',"DOTS_BOXES")');
@@ -193,6 +193,38 @@ try {
   const quadLayout=await bySide.get(4).eval('(()=>{const r=canvas.getBoundingClientRect();return {width:innerWidth,scroll:document.documentElement.scrollWidth,left:r.left,right:r.right}})()');
   check('四席手机布局不横向溢出',quadLayout.scroll<=quadLayout.width+1&&quadLayout.left>=0&&quadLayout.right<=391,quadLayout);
   await bySide.get(4).eval('canvas.scrollIntoView({block:"start",behavior:"instant"})');await bySide.get(4).shot('dots-four-mobile');
+  const terminalQuit=await chrome.page('点格退出桌面',1280,980,false),terminalStay=await chrome.page('点格终局手机',390,844,true);
+  await terminalQuit.eval('document.querySelector("[data-game-type=DOTS_BOXES]").click();createRoom()');
+  await until(()=>terminalQuit.eval('gameState==="WAITING"&&!!roomId'),'两人退出终局建房');const terminalRoom=await terminalQuit.eval('roomId');
+  await terminalStay.eval('joinSpecificRoom('+JSON.stringify(terminalRoom)+',"DOTS_BOXES")');
+  await until(async()=>await terminalQuit.eval('gameState==="PLAYING"&&rpgView?.kind==="DOTS_BOXES"')&&await terminalStay.eval('gameState==="PLAYING"&&rpgView?.kind==="DOTS_BOXES"'),'两人退出终局开局');
+  await terminalStay.eval('window.__dotsLabels=[];const original=CanvasRenderingContext2D.prototype.fillText;CanvasRenderingContext2D.prototype.fillText=function(text,...args){if(typeof text==="string")window.__dotsLabels.push(text);return original.call(this,text,...args)}');
+  await cell(terminalQuit,0,1);await until(()=>terminalStay.eval('moveCount===1&&rpgView?.kind==="DOTS_BOXES"'),'退出前正常走子');
+  await terminalQuit.eval('leaveRoom()');
+  await until(()=>terminalStay.eval('gameState==="OVER"&&rpgView?.over===true&&rpgView.players?.length===2'),'离房终局状态同步');
+  check('离房终局同步最终在线席位状态',await terminalStay.eval('rpgView.players[0].active===false&&rpgView.players[1].active===true'))
+  check('390px结算棋盘将退出席标为已退出',await terminalStay.eval('window.__dotsLabels.some(text=>text.includes("1号 · 退出"))'));
+  const exitRecords=await(await fetch(REST+'/api/games?gameType=DOTS_BOXES&limit=20')).json();
+  const exitRecord=exitRecords.find(record=>record.roomId===terminalRoom);assert.ok(exitRecord,'离房终局进入公开对局列表');
+  check('公开对局列表直接保留终局离场席',Array.isArray(exitRecord.terminalInactiveSides)&&exitRecord.terminalInactiveSides.length===1&&exitRecord.terminalInactiveSides[0]===1,
+    {terminalInactiveSides:exitRecord.terminalInactiveSides});
+  const exitDetail=await(await fetch(REST+'/api/games/'+encodeURIComponent(exitRecord.id))).json();
+  check('离房终局详情接口保留退出席元数据',Array.isArray(exitDetail.terminalInactiveSides)&&exitDetail.terminalInactiveSides.length===1&&exitDetail.terminalInactiveSides[0]===1,
+    {terminalInactiveSides:exitDetail.terminalInactiveSides});
+  await terminalStay.eval('window.__dotsLabels=[];openRecordReplay('+JSON.stringify(exitRecord.id)+',"DOTS_BOXES")');
+  await until(()=>terminalStay.eval('document.getElementById("replay-modal").classList.contains("show")&&document.getElementById("rm-slider").max==="1"'),'打开真实离房终局复盘');
+  await terminalStay.eval('window.__dotsLabels=[];rmSeek(0)');
+  check('复盘中间帧不提前显示终局离场',await terminalStay.eval('!window.__dotsLabels.some(text=>text.includes("1号 · 退出"))'));
+  await terminalStay.eval('window.__dotsLabels=[];rmSeek(rmMoves.length)');
+  check('真实存档复盘末帧标记离场席',await terminalStay.eval('document.getElementById("rm-step-text").textContent==="1/1"&&window.__dotsLabels.some(text=>text.includes("1号 · 退出"))'));
+  await terminalStay.shot('dots-archive-exit-replay-end-mobile');
+  const legacyDetail={...exitDetail};delete legacyDetail.terminalInactiveSides;
+  await terminalStay.eval('window.__oldFetch=window.fetch.bind(window);window.__legacyDetail='+JSON.stringify(legacyDetail)+';window.fetch=(url,...args)=>String(url).endsWith("/api/games/LEGACY-DOTS")?Promise.resolve(new Response(JSON.stringify(window.__legacyDetail),{status:200,headers:{"Content-Type":"application/json"}})):window.__oldFetch(url,...args);closeRecordReplay();window.__dotsLabels=[];openRecordReplay("LEGACY-DOTS","DOTS_BOXES")');
+  await until(()=>terminalStay.eval('document.getElementById("replay-modal").classList.contains("show")&&document.getElementById("rm-slider").max==="1"'),'打开缺少终局元数据的旧记录');
+  await terminalStay.eval('window.__dotsLabels=[];rmSeek(rmMoves.length)');
+  check('旧记录缺少退出元数据时仍可回放且不臆造标记',await terminalStay.eval('!window.__dotsLabels.some(text=>text.includes("1号 · 退出"))'));
+  await terminalStay.eval('closeRecordReplay()');
+  await terminalStay.shot('dots-terminal-leave-mobile');
   check('所有页面无脚本或控制台错误',chrome.errors.length===0,chrome.errors);
   console.log('[ui-dots] PASS '+passed+'/'+passed);
 } catch(error) {console.error('[ui-dots] FAIL',error.stack);for(const [i,p] of (chrome?.pages||[]).entries()){try{console.error('state',i,await p.eval('({gameState,myStone,moveCount,moveSeq,currentTurn,view:rpgView})'));await p.shot('failure-'+i)}catch{}}process.exitCode=1;}

@@ -61,6 +61,7 @@ async function guestJoin(client, name, room, count=4) {
   const response = await fetch(REST + '/api/guest', { method: 'POST' });
   assert.ok(response.ok);
   const identity = await response.json();
+  client.token = identity.token;
   client.send({ type: 'JOIN', gameType: 'DOTS_BOXES', playerName: name,
     guestToken: identity.token, playerCount: count, ...(room ? { roomId: room } : { createRoom: true }) });
 }
@@ -86,7 +87,7 @@ try {
     if(index===7) {
       const indexOf=players.indexOf(actor),session=actor.session,id=actor.id;
       actor.socket.close();await until(()=>actor.socket.readyState===WebSocket.CLOSED,'真实断线');
-      const restored=await connect();restored.send({type:'RECONNECT',sessionId:session});
+      const restored=await connect();restored.token=actor.token;restored.send({type:'RECONNECT',sessionId:session,guestToken:restored.token});
       await until(()=>restored.seq===index && restored.view,'恢复连续回合');
       assert.equal(restored.id,id);assert.equal(restored.side,side);assert.deepEqual(restored.board,expected);
       players[indexOf]=restored;check('重连恢复围格得分和同一行动者',restored.view.continued && restored.view.lastCaptured===2);

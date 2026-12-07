@@ -251,7 +251,7 @@ public class UnoBattleEngine implements GameEngine {
         if (turn == side) advance(1);
         return true;
     }
-    public boolean isActive(int side) { return side > 0 && side <= count && active[side]; }
+    @Override public boolean isActive(int side) { return side > 0 && side <= count && active[side]; }
     public int getHandCount(int side) { return side > 0 && side <= count ? hands.get(side).size() : 0; }
     public boolean canPlay(int side, int index) {
         return !over && isActive(side) && side == turn && unoPendingSide == 0

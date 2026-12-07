@@ -2,7 +2,11 @@ package com.gomoku.game;
 
 import com.gomoku.dto.GameSyncDto;
 import com.gomoku.model.Player;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import io.netty.channel.embedded.EmbeddedChannel;
+import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
+import io.netty.util.ReferenceCountUtil;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 import java.util.ArrayList;
@@ -11,6 +15,52 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class UnoRoomTest {
+    @Test void terminalForfeitBroadcastsFinalViewWithoutAddingAnAction() {
+        GameRoom room = new GameRoom("UNO-FORFEIT-TERMINAL", GameType.UNO, true, 2);
+        List<EmbeddedChannel> channels = new ArrayList<>();
+        List<Player> players = new ArrayList<>();
+        try {
+            for (int side = 1; side <= 2; side++) {
+                EmbeddedChannel channel = new EmbeddedChannel(); channels.add(channel);
+                Player player = new Player("uno-terminal-" + side, "玩家" + side, channel); players.add(player);
+                assertTrue(room.addPlayer(player));
+            }
+            UnoBattleEngine engine = (UnoBattleEngine) room.getEngine();
+            int moveCount = engine.getMoveCount();
+            int moveSeq = engine.getMoveSeq();
+            channels.forEach(UnoRoomTest::drain);
+
+            room.surrender(players.get(0));
+
+            assertTrue(engine.isOver());
+            for (int recipient = 0; recipient < channels.size(); recipient++) {
+                List<JsonObject> deliveries = drain(channels.get(recipient));
+                JsonObject finalMove = deliveries.stream().filter(message -> "GAME_MOVE".equals(message.get("type").getAsString()))
+                        .findFirst().orElse(null);
+                JsonObject gameOver = deliveries.stream().filter(message -> "GAME_OVER".equals(message.get("type").getAsString()))
+                        .findFirst().orElse(null);
+                assertNotNull(finalMove, "Every connected player needs the terminal UNO table view");
+                assertNotNull(gameOver);
+                assertTrue(deliveries.indexOf(finalMove) < deliveries.indexOf(gameOver),
+                        "The final table view must be rendered before the settlement overlay");
+                assertEquals(moveSeq, finalMove.get("moveSeq").getAsInt());
+                JsonObject data = JsonParser.parseString(finalMove.get("data").getAsString()).getAsJsonObject();
+                assertEquals(moveCount, data.get("moveCount").getAsInt());
+                JsonObject view = data.getAsJsonObject("view");
+                assertTrue(view.get("over").getAsBoolean());
+                assertFalse(view.getAsJsonArray("players").get(0).getAsJsonObject().get("active").getAsBoolean());
+                assertTrue(view.getAsJsonArray("players").get(1).getAsJsonObject().get("active").getAsBoolean());
+                for (int side = 1; side <= 2; side++) {
+                    JsonObject seat = view.getAsJsonArray("players").get(side - 1).getAsJsonObject();
+                    assertEquals(side == recipient + 1, seat.has("hand"), "Terminal view must keep UNO hands private");
+                }
+                JsonObject reconnect = new com.google.gson.Gson().toJsonTree(
+                        room.buildSyncDataForReconnect(players.get(recipient)).getView()).getAsJsonObject();
+                assertEquals(reconnect, view, "Terminal live view must match reconnect view");
+            }
+        } finally { room.notifyShutdown(); channels.forEach(EmbeddedChannel::finishAndReleaseAll); }
+    }
+
     @Test void endingDrawAdvancesVersionAndReconnectRestoresPrivateDecision() {
         GameRoom room = new GameRoom("UNO-DRAW", GameType.UNO, true, 4);
         List<EmbeddedChannel> channels = new ArrayList<>();
@@ -75,4 +125,17 @@ class UnoRoomTest {
         return players;
     }
     private static UnoBattleEngine.Card card(int color, int value) { return new UnoBattleEngine.Card(color, value); }
+    private static List<JsonObject> drain(EmbeddedChannel channel) {
+        channel.runPendingTasks();
+        List<JsonObject> messages = new ArrayList<>();
+        Object message;
+        while ((message = channel.readOutbound()) != null) {
+            try {
+                String json = message instanceof TextWebSocketFrame
+                        ? ((TextWebSocketFrame) message).text() : String.valueOf(message);
+                messages.add(JsonParser.parseString(json).getAsJsonObject());
+            } finally { ReferenceCountUtil.release(message); }
+        }
+        return messages;
+    }
 }

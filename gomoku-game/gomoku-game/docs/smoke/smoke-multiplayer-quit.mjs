@@ -1,7 +1,7 @@
 // 多人牌局退出语义冒烟：
-// 1) UNO 四人局一人退出后其余继续，最后一人获胜；
-// 2) 斗地主地主退出时两名农民共同获胜，不能整局作废；
-// 3) 退出者手牌清空、不再收到行动权。
+// 1) UNO 四人局逐个退出直到最后一人获胜，并检查最后退出导致终局时的牌桌快照；
+// 2) 斗地主地主退出时两名农民共同获胜，牌桌快照先于结算到达；
+// 3) 退出状态同步不增加手数，且 UNO / 斗地主手牌继续按接收者裁剪。
 // 默认 HTTP 19000 / WS 19001。
 const WS_URL = process.env.WS_URL || 'ws://127.0.0.1:19001';
 const REST = process.env.REST_URL || 'http://127.0.0.1:19000';
@@ -30,7 +30,8 @@ async function guestToken() {
 class Client {
   constructor(name) {
     this.name = name; this.token = null; this.ws = null; this.id = null; this.stone = 0;
-    this.roomId = null; this.view = null; this.seq = 0; this.over = null; this.errors = [];
+    this.roomId = null; this.view = null; this.seq = 0; this.moveCount = 0;
+    this.lastMoveData = null; this.lastMoveSeq = null; this.over = null; this.viewAtOver = null; this.errors = [];
   }
   async connect() {
     this.token = await guestToken();
@@ -53,8 +54,10 @@ class Client {
         const data = JSON.parse(msg.data || '{}');
         if (data.view) this.view = data.view;
         if (msg.moveSeq != null) this.seq = msg.moveSeq;
+        if (Number.isSafeInteger(data.moveCount)) this.moveCount = data.moveCount;
+        if (msg.type === 'GAME_MOVE') { this.lastMoveData = data; this.lastMoveSeq = msg.moveSeq; }
       }
-      if (msg.type === 'GAME_OVER') this.over = msg;
+      if (msg.type === 'GAME_OVER') { this.over = msg; this.viewAtOver = this.view; }
     };
   }
   join(gameType, count, roomId = null) {
@@ -97,9 +100,23 @@ async function unoQuit() {
     return me && me.active === false && me.handCount === 0;
   }));
   const survivors = players.filter(p => p !== leaving);
-  for (const p of survivors) p.surrender();
+  const lastTwoForfeits = survivors.slice(0, 2);
+  for (const p of lastTwoForfeits) {
+    p.surrender();
+    await until(() => players.every(client => client.view?.players?.some(seat => seat.side === p.stone && seat.active === false)),
+      'UNO 退出状态同步到全部客户端');
+  }
   await until(() => players.every(p => p.over), '只剩一人时终局', 15000);
   check('UNO 最后存活者获胜', players.every(p => p.over && String(p.over.winner) !== 'draw'));
+  const quitSides = new Set([leaving.stone, ...lastTwoForfeits.map(p => p.stone)]);
+  check('UNO 终局牌桌快照与结算一致', players.every(p => {
+    const view = p.viewAtOver;
+    return view?.over === true && view.players?.filter(seat => seat.active).length === 1
+      && [...quitSides].every(side => view.players.find(seat => seat.side === side)?.active === false)
+      && [...quitSides].every(side => view.players.find(seat => seat.side === side)?.handCount === 0);
+  }));
+  check('UNO 终局状态同步不增加手数或协议序号', players.every(p =>
+    p.lastMoveData?.moveCount === 0 && p.moveCount === 0 && p.lastMoveSeq === 0 && p.seq === 0));
   for (const p of players) p.close();
 }
 
@@ -116,6 +133,12 @@ async function doudizhuQuit() {
   const over = players[0].over || {};
   const winning = (over.data ? JSON.parse(over.data).winningSides : null) || [];
   check('斗地主地主退出后两名农民共同获胜', winning.length === 2 && !winning.includes(landlord.stone), { winning, landlord: landlord.stone });
+  check('斗地主结算时各客户端持有最终退出状态与手牌数量', players.every(p => p.viewAtOver?.over === true
+    && p.viewAtOver.players?.find(seat => seat.side === landlord.stone)?.handCount === 0));
+  check('斗地主终局状态同步不增加手数或协议序号', players.every(p =>
+    p.lastMoveData?.moveCount === 1 && p.moveCount === 1 && p.lastMoveSeq === 1 && p.seq === 1));
+  check('斗地主终局同步仍按玩家视角隐藏手牌', players.every(p => p.viewAtOver.players.every(seat =>
+    seat.side === p.stone ? Array.isArray(seat.hand) : !Object.hasOwn(seat, 'hand'))));
   for (const p of players) p.close();
 }
 

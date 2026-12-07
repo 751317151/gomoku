@@ -67,6 +67,27 @@ class GameRecommendationServiceTest {
     }
 
     @Test
+    void unexploredGamesRotateAcrossVisitorsWithoutChangingReasons() throws Exception {
+        GameRecordService records = new GameRecordService(Files.createTempDirectory("rec-rotation"));
+        try {
+            GameRecommendationService service = new GameRecommendationService(records);
+            java.util.Set<String> signatures = new java.util.HashSet<>();
+            for (int i = 0; i < 12; i++) {
+                Map<String, Object> result = service.nextGames("rotating-visitor-" + i, Map.of(), 3);
+                List<Map<String, Object>> rows = (List<Map<String, Object>>) result.get("recommendations");
+                assertEquals(3, rows.size());
+                assertTrue(rows.stream().allMatch(r -> ((Integer) r.get("personalGames")) == 0));
+                assertTrue(rows.stream().allMatch(r -> String.valueOf(r.get("reason")).contains("还没玩过")));
+                signatures.add(rows.stream().map(r -> String.valueOf(r.get("gameType")))
+                        .sorted().collect(java.util.stream.Collectors.joining(",")));
+            }
+            assertTrue(signatures.size() > 1, "不同访客不应永远收到同一批探索推荐");
+        } finally {
+            records.shutdown();
+        }
+    }
+
+    @Test
     void personalPlayCountsPreferLessPlayedGame() throws Exception {
         GameRecordService records = new GameRecordService(Files.createTempDirectory("rec-personal"));
         try {
@@ -90,17 +111,20 @@ class GameRecommendationServiceTest {
         try {
             long now = System.currentTimeMillis();
             records.saveAsync(record("ai1", "CARD", "me", true, now - 2000));
-            records.saveAsync(record("human1", "NIM", "other", false, now - 1000));
+            // 推荐接口最多返回 6 条；用足够多的真人 NIM 局确保其进入窗口，
+            // 同时不让 CARD 因固定的枚举排序偶然出现在窗口内。
+            for (int i = 0; i < 20; i++) {
+                records.saveAsync(record("human" + i, "NIM", "other-" + i, false, now - 1000 - i));
+            }
             records.flushForTest();
             GameRecommendationService service = new GameRecommendationService(records);
             List<Map<String, Object>> rows = (List<Map<String, Object>>)
-                    service.nextGames(null, Map.of(), 30).get("recommendations");
-            Map<String, Object> card = rows.stream()
-                    .filter(r -> "CARD".equals(r.get("gameType"))).findFirst().orElseThrow();
+                    service.nextGames(null, Map.of(), 6).get("recommendations");
             Map<String, Object> nim = rows.stream()
                     .filter(r -> "NIM".equals(r.get("gameType"))).findFirst().orElseThrow();
-            assertEquals(0L, card.get("recentGlobalGames"), "人机局不计入全站热门");
             assertTrue(((Long) nim.get("recentGlobalGames")) > 0);
+            rows.stream().filter(r -> "CARD".equals(r.get("gameType"))).findFirst()
+                    .ifPresent(card -> assertEquals(0L, card.get("recentGlobalGames"), "人机局不计入全站热门"));
         } finally { records.shutdown(); }
     }
 

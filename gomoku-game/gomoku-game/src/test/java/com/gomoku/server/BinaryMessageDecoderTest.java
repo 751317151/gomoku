@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BinaryMessageDecoderTest {
 
@@ -23,6 +24,9 @@ class BinaryMessageDecoderTest {
     void decodesLegacyMoveWithoutOrigin() {
         writeFrame(movePayload(3, 5, null, 41));
 
+        assertTrue(Boolean.TRUE.equals(channel.attr(GameProtocol.BINARY_MODE).get()),
+                "有效二进制请求应按连接协商响应编码");
+
         GameMessage move = channel.readInbound();
         assertEquals(GameMessage.Type.MOVE, move.getType());
         assertEquals(3, move.getRow());
@@ -31,6 +35,19 @@ class BinaryMessageDecoderTest {
         assertEquals(-1, move.getFromCol(), "旧格式无起点应为 -1");
         assertEquals(41, move.getMoveSeq());
         assertNull(channel.readInbound(), "一帧只应产出一条消息");
+    }
+
+    @Test
+    void incompleteMoveDoesNotNegotiateBinaryModeUntilDecoded() {
+        ByteBuf full = frame(movePayload(6, 2, new int[] {1, 4}, 77));
+        ByteBuf firstPart = full.readRetainedSlice(full.readableBytes() - 2);
+        ByteBuf lastPart = full.readRetainedSlice(full.readableBytes());
+        full.release();
+
+        channel.writeInbound(firstPart);
+        assertNull(channel.attr(GameProtocol.BINARY_MODE).get(), "半帧不能切换连接的响应协议");
+        channel.writeInbound(lastPart);
+        assertTrue(Boolean.TRUE.equals(channel.attr(GameProtocol.BINARY_MODE).get()));
     }
 
     @Test

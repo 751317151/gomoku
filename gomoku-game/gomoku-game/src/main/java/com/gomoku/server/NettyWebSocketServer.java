@@ -1,5 +1,6 @@
 package com.gomoku.server;
 
+import com.gomoku.game.RoomManager;
 import io.netty.bootstrap.ServerBootstrap;
 import io.netty.channel.*;
 import io.netty.channel.nio.NioEventLoopGroup;
@@ -8,6 +9,7 @@ import io.netty.channel.socket.nio.NioServerSocketChannel;
 import io.netty.handler.codec.http.HttpObjectAggregator;
 import io.netty.handler.codec.http.HttpServerCodec;
 import io.netty.handler.codec.http.websocketx.WebSocketServerProtocolHandler;
+import io.netty.handler.codec.http.websocketx.WebSocketFrameAggregator;
 import io.netty.handler.stream.ChunkedWriteHandler;
 import io.netty.handler.timeout.IdleStateHandler;
 import org.slf4j.Logger;
@@ -44,6 +46,7 @@ public class NettyWebSocketServer implements CommandLineRunner {
     private boolean trustForwardedFor;
 
     private final GameServerHandler gameServerHandler;
+    private final RoomManager roomManager;
     private final BinaryMessageEncoder binaryEncoder;
 
     private EventLoopGroup bossGroup;
@@ -51,8 +54,9 @@ public class NettyWebSocketServer implements CommandLineRunner {
     private Channel channel;
 
     @Autowired
-    public NettyWebSocketServer(GameServerHandler gameServerHandler) {
+    public NettyWebSocketServer(GameServerHandler gameServerHandler, RoomManager roomManager) {
         this.gameServerHandler = gameServerHandler;
+        this.roomManager = roomManager;
         this.binaryEncoder = new BinaryMessageEncoder();
     }
 
@@ -73,8 +77,10 @@ public class NettyWebSocketServer implements CommandLineRunner {
                             ch.pipeline().addLast(new HttpServerCodec());
                             ch.pipeline().addLast(new ChunkedWriteHandler());
                             ch.pipeline().addLast(new HttpObjectAggregator(MAX_FRAME_PAYLOAD_LENGTH));
-                            // 在协议升级前缓存真实客户端 IP，供首条业务消息的 IP 限流使用。
+                            // 在协议升级前缓存真实客户端 IP，并在握手时占用并发连接额度。
                             ch.pipeline().addLast(new ClientAddressHandler(trustForwardedFor));
+                            // 在 WebSocket 握手时占用额度，避免静默连接绕过并发连接上限。
+                            ch.pipeline().addLast(new WebSocketIpLimitHandler(roomManager));
                             // 心跳检测：读空闲超时
                             ch.pipeline().addLast(new IdleStateHandler(
                                     idleTimeout, 0, 0, TimeUnit.SECONDS));
@@ -84,6 +90,9 @@ public class NettyWebSocketServer implements CommandLineRunner {
                             // WebSocket 协议升级（路径 "/" 支持 JSON 和 Binary）
                             ch.pipeline().addLast(new WebSocketServerProtocolHandler(
                                     "/", null, true, MAX_FRAME_PAYLOAD_LENGTH));
+                            // One application request per complete WebSocket message;
+                            // continuations share the same 64KB aggregate limit.
+                            ch.pipeline().addLast(new WebSocketFrameAggregator(MAX_FRAME_PAYLOAD_LENGTH));
                             // 帧路由器：Text帧走JSON，Binary帧走二进制解码
                             ch.pipeline().addLast(new WebSocketFrameRouter());
                             // 二进制编码器（出站：GameMessage → BinaryWebSocketFrame）

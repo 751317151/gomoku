@@ -39,6 +39,16 @@ class DoudizhuRulesTest {
     }
 
     @Test
+    void rejectsConsecutivePairsWithExtraSingles() {
+        for (List<Integer> cards : List.of(
+                List.of(3, 3, 4, 4, 5, 5, 7, 8),
+                List.of(3, 4, 6, 6, 7, 7, 8, 8),
+                List.of(3, 3, 4, 4, 5, 5, 6, 7, 8, 9))) {
+            assertNull(DoudizhuRules.parse(cards), "连对必须全部由连续对子组成，不能夹带单牌: " + cards);
+        }
+    }
+
+    @Test
     void recognizesPlanesAndWings() {
         assertKind(DoudizhuRules.Kind.PLANE, 4, 6, 3, 3, 3, 4, 4, 4);
         assertKind(DoudizhuRules.Kind.PLANE_WITH_SINGLE, 4, 8,

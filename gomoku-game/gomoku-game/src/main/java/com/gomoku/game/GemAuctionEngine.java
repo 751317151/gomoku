@@ -59,7 +59,7 @@ public class GemAuctionEngine implements GameEngine {
     @Override public boolean simultaneousTurn() { return true; }
     @Override public int getActionRound() { return round; }
     @Override public boolean isAwaitingAction(int side) { return !over && isActive(side) && bids[side] < 0; }
-    public boolean isActive(int side) { return side >= 1 && side <= playerCount && active[side]; }
+    @Override public boolean isActive(int side) { return side >= 1 && side <= playerCount && active[side]; }
     public List<Integer> legalActions(int side) {
         List<Integer> legal = new ArrayList<>();
         if (isAwaitingAction(side)) for (int bid = 0; bid <= Math.min(MAX_BID, coins[side]); bid++) legal.add(bid);

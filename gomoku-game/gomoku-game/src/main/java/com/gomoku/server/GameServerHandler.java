@@ -12,6 +12,7 @@ import com.gomoku.util.NameSanitizer;
 import com.google.gson.Gson;
 import com.google.gson.JsonSyntaxException;
 import io.netty.channel.Channel;
+import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.SimpleChannelInboundHandler;
@@ -82,8 +83,6 @@ public class GameServerHandler extends SimpleChannelInboundHandler<Object> {
 
     private static final io.netty.util.AttributeKey<Boolean> IP_CHECKED =
             io.netty.util.AttributeKey.valueOf("ipChecked");
-    private static final io.netty.util.AttributeKey<Boolean> IP_RELEASED =
-            io.netty.util.AttributeKey.valueOf("ipReleased");
 
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, Object msg) {
@@ -94,13 +93,17 @@ public class GameServerHandler extends SimpleChannelInboundHandler<Object> {
             String ip = clientIp(ctx.channel());
             if (ip != null) {
                 ctx.channel().attr(ClientAddressHandler.CLIENT_IP).set(ip);
-                if (!roomManager.checkIpLimit(ip)) {
+                if (!Boolean.TRUE.equals(ctx.channel().attr(ClientAddressHandler.IP_LIMIT_COUNTED).get())
+                        && !roomManager.checkIpLimit(ip)) {
                     logger.warn("IP 连接数超限，拒绝: {}", ip);
                     // checkIpLimit 内部已回退计数，标记已释放防止 handlerRemoved 再减
-                    ctx.channel().attr(IP_RELEASED).set(true);
-                    sendError(ctx.channel(), "连接数超限，同一网络最多允许16个连接");
+                    ctx.channel().attr(ClientAddressHandler.IP_LIMIT_RELEASED).set(true);
+                    sendError(ctx.channel(), "连接数超限，同一网络最多允许"
+                            + roomManager.getMaxConnectionsPerIp() + "个连接");
                     ctx.close();
                     return;
+                } else {
+                    ctx.channel().attr(ClientAddressHandler.IP_LIMIT_COUNTED).set(true);
                 }
             }
         }
@@ -182,9 +185,10 @@ public class GameServerHandler extends SimpleChannelInboundHandler<Object> {
      * 幂等释放 IP 连接计数，同一 Channel 只释放一次
      */
     private void releaseIpOnce(Channel ch) {
-        if (ch.attr(IP_RELEASED).compareAndSet(null, true)) {
+        if (ch.attr(ClientAddressHandler.IP_LIMIT_RELEASED).compareAndSet(null, true)) {
             String ip = ch.attr(ClientAddressHandler.CLIENT_IP).getAndSet(null);
-            if (ip != null) {
+            if (ip != null && Boolean.TRUE.equals(
+                    ch.attr(ClientAddressHandler.IP_LIMIT_COUNTED).getAndSet(false))) {
                 roomManager.releaseIp(ip);
             }
         }
@@ -193,6 +197,12 @@ public class GameServerHandler extends SimpleChannelInboundHandler<Object> {
     // ============ 消息分发 ============
 
     private void handleMessage(Channel conn, GameMessage msg) {
+        // 新凭证可通过 HALL_BIND 替换同身份旧绑定；其余消息都重验撤销状态。
+        if (msg.getType() != GameMessage.Type.HALL_BIND
+                && !roomManager.isConnectionAuthorized(conn, guests::resolve)) {
+            rejectAuthentication(conn);
+            return;
+        }
         BiConsumer<Channel, GameMessage> handler = handlers.get(msg.getType());
         if (handler != null) {
             handler.accept(conn, msg);
@@ -217,7 +227,7 @@ public class GameServerHandler extends SimpleChannelInboundHandler<Object> {
     private void handleHallBind(Channel conn, GameMessage msg) {
         String identityId = guests.resolve(msg.getGuestToken());
         if (identityId == null) {
-            sendError(conn, "游客凭证无效，请重新进入大厅");
+            rejectAuthentication(conn);
             return;
         }
         // 封禁拦截：被封禁身份连大厅都不让进，避免换个房间继续骚扰
@@ -323,8 +333,14 @@ public class GameServerHandler extends SimpleChannelInboundHandler<Object> {
         if (msg.getData() != null) {
             try { difficulty = Integer.parseInt(msg.getData()); } catch (NumberFormatException ignored) {}
         }
-        GameRoom room = roomManager.addAI(conn, difficulty, msg.getDeck());
-        if (room == null) sendError(conn, "添加电脑失败");
+        GameRoom room = roomManager.addAI(conn, difficulty, msg.getDeck(), msg.getRoomId());
+        if (room == null) {
+            GameMessage error = new GameMessage(GameMessage.Type.ERROR);
+            error.setMessage("当前房间无法添加电脑，请确认仍在等待且有空座");
+            error.setData("ADD_AI_REJECTED");
+            error.setRoomId(msg.getRoomId());
+            Player.sendMessageTo(conn, gson.toJson(error));
+        }
     }
 
     private void handleMove(Channel conn, GameMessage msg) {
@@ -362,10 +378,17 @@ public class GameServerHandler extends SimpleChannelInboundHandler<Object> {
         // 棋类用坐标。房间层只认 MoveCommand，不关心具体是哪一种。
         MoveCommand command;
         if (msg.getAction() >= 0) {
-            // 卡牌里「火球术/鼓舞」需要玩家指定目标，其余行动无目标
-            command = msg.getTargetSide() > 0
-                    ? MoveCommand.withTarget(msg.getAction(), msg.getTargetSide(), msg.getTargetIndex())
-                    : MoveCommand.action(msg.getAction());
+            // 保留坐标型行动（战舰部署/射击等）的 row/col，同时兼容已有卡牌目标协议。
+            if (msg.getTargetSide() > 0) {
+                command = room.getGameType() == GameType.BATTLESHIP
+                        ? MoveCommand.withTargetAt(msg.getAction(), msg.getRow(), msg.getCol(),
+                                msg.getTargetSide(), msg.getTargetIndex())
+                        : MoveCommand.withTarget(msg.getAction(), msg.getTargetSide(), msg.getTargetIndex());
+            } else if (msg.getRow() >= 0 || msg.getCol() >= 0) {
+                command = MoveCommand.actionAt(msg.getAction(), msg.getRow(), msg.getCol());
+            } else {
+                command = MoveCommand.action(msg.getAction());
+            }
         } else {
             command = MoveCommand.of(msg.getFromRow(), msg.getFromCol(), msg.getRow(), msg.getCol());
         }
@@ -426,7 +449,7 @@ public class GameServerHandler extends SimpleChannelInboundHandler<Object> {
             sendError(conn, "你已被禁言，暂时不能聊天");
             return;
         }
-        room.handleChat(player, text);
+        if (room.handleChat(player, text) && analytics != null) analytics.recordRoomChat();
     }
 
     /**
@@ -567,7 +590,21 @@ public class GameServerHandler extends SimpleChannelInboundHandler<Object> {
 
     private void handleReconnect(Channel conn, GameMessage msg) {
         if (msg.getSessionId() == null) { sendError(conn, "重连需要 sessionId"); return; }
-        GameRoom room = roomManager.reconnect(conn, msg.getSessionId());
+        String token = msg.getGuestToken();
+        String identityId = guests.resolve(token);
+        Player previous = roomManager.getPlayerBySession(msg.getSessionId());
+        if ((token != null && identityId == null)
+                || (previous != null && previous.getIdentityId() != null && identityId == null)) {
+            analytics.recordReconnect(false);
+            rejectAuthentication(conn);
+            return;
+        }
+        if (identityId != null && moderation.isBanned(identityId)) {
+            sendError(conn, "账号已被封禁，如有疑问请联系管理员");
+            analytics.recordReconnect(false);
+            return;
+        }
+        GameRoom room = roomManager.reconnect(conn, msg.getSessionId(), identityId, token);
         analytics.recordReconnect(room != null);
         if (room == null) {
             sendError(conn, "重连失败（会话已过期）");
@@ -589,6 +626,17 @@ public class GameServerHandler extends SimpleChannelInboundHandler<Object> {
     }
 
     // ============ 发送辅助 ============
+
+    private void rejectAuthentication(Channel conn) {
+        GameMessage error = new GameMessage(GameMessage.Type.ERROR);
+        error.setMessage("账号会话已失效，请重新登录");
+        error.setData("AUTH_EXPIRED");
+        String json = gson.toJson(error);
+        conn.eventLoop().execute(() -> {
+            if (conn.isActive()) conn.writeAndFlush(new TextWebSocketFrame(json))
+                    .addListener(ChannelFutureListener.CLOSE);
+        });
+    }
 
     private void sendActionSync(Player player, GameRoom room) {
         GameMessage sync = new GameMessage(GameMessage.Type.GAME_SYNC);

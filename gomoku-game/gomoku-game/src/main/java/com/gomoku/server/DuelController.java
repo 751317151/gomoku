@@ -21,10 +21,12 @@ public class DuelController {
     private final GameRecordService records;
     private final GuestIdentityService guests;
     private final ModerationService moderation;
+    private final ProductAnalyticsService analytics;
 
     public DuelController(DuelService duels, FriendService friends, RoomManager rooms,
                           AccountService accounts, GameRecordService records,
-                          GuestIdentityService guests, ModerationService moderation) {
+                          GuestIdentityService guests, ModerationService moderation,
+                          ProductAnalyticsService analytics) {
         this.duels = duels;
         this.friends = friends;
         this.rooms = rooms;
@@ -32,6 +34,7 @@ public class DuelController {
         this.records = records;
         this.guests = guests;
         this.moderation = moderation;
+        this.analytics = analytics;
     }
 
     @GetMapping
@@ -56,6 +59,7 @@ public class DuelController {
             requireFriends(identityId, target, false);
             rooms.validateDuelPlayers(identityId, target, moderation::isBanned);
             DuelService.Duel invite = duels.invite(identityId, target, type.name());
+            if (analytics != null) analytics.recordDuelInvite();
             notifyBoth(invite, "duel_invite", identityId);
             return ok(Map.of("invite", view(invite), "message", "约战邀请已发送"));
         } catch (DuelService.DuelException e) {
@@ -74,6 +78,7 @@ public class DuelController {
                 return rooms.startDuelGame(invite.fromId, invite.toId,
                         GameType.valueOf(invite.gameType), moderation::isBanned);
             });
+            if (analytics != null) analytics.recordDuelStart();
             // 开局会作废双方与第三人的其他邀请；所有受影响页面都需刷新列表。
             Set<String> affected = new LinkedHashSet<>();
             for (DuelService.Duel cleared : started.clearedInvites) {

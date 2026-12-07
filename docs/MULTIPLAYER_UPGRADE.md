@@ -12,6 +12,8 @@
 
 JSON JOIN 新增可选 `playerCount` 和 `guestToken`。二进制 JOIN 在旧字段末尾追加 `createRoom` byte 与 `playerCount` byte，旧帧仍可解码。网页对含游客凭证、action 或 END_TURN 的消息使用 JSON，避免丢失扩展字段。二进制 GAME_START 末尾追加可选 sessionId。
 
+持久身份的 `RECONNECT` 同时携带原 `sessionId` 与同身份有效 `guestToken`，网页统一使用 JSON 保留凭证；房间 session 只定位席位，不替代登录认证。成功重连会恢复连接的 token 绑定，改密、密码找回和退出设备仍可撤销该连接。无持久身份的旧协议席位保留无 token 重连兼容。主动撤销先下发 `ERROR.data=SESSION_REVOKED` 再关闭连接；凭证失效下发 `AUTH_EXPIRED`，客户端清理失效凭证并停止重试。当前设备改密需等 HTTP 新 token 返回后恢复原局。
+
 ROOM_INFO / GAME_START / GAME_SYNC 的 roomData 与房间列表携带 `minPlayers / maxPlayers / targetPlayers`。TIMER_SYNC 保留 blackTotal/whiteTotal，同时增加按座位顺序的 seatTotals、seatSteps 和待提交座位 awaitingSides。GAME_MOVE 携带同结构的 timers，行动后立即更新时钟。GAME_OVER 附加 winningSides，空列表代表平局；多个座位可共同获胜。旧 winner 字段仅表达唯一胜者，多个胜者通过新字段解释。
 
 房间消息统一排入连接 EventLoop，避免一个连接内联写越过其他线程已经排队的消息，导致新视图被旧视图覆盖。所有可见状态按座位分别裁剪；导师复用同一裁剪入口。
@@ -21,6 +23,10 @@ ROOM_INFO / GAME_START / GAME_SYNC 的 roomData 与房间列表携带 `minPlayer
 ## 身份
 
 游客 token 由服务端签发，随机 256 位；磁盘保存 SHA-256 哈希到稳定 ID 的映射，原 token 仅保存在浏览器。积分按稳定 ID + 游戏分池，新对局参与者额外记录 identityId。`/api/me/stats` 需要游客 Bearer token。旧昵称接口保持为公开历史查询，不为新游客认领旧战绩。账号体系、找回和跨设备迁移仍为后续工作。
+
+## 2026-11-27 玩家名片
+
+座位 PlayerInfoDto 增加公开 friendCode；这是展示字段，不是登录凭证，旧客户端可忽略。GET /api/players/{code} 仅接受 8 位好友码，返回公开战绩、赛季摘要、代表成就、最近对局和与查看者的一对一记录；GET /api/players/recent?limit=8 从本人历史按最近交手时间聚合真人对手，只返回公开码、展示名、同玩局数、最近玩法/结果；身份 ID、在线/房间位置只对本人、好友和待处理申请返回。ELO 榜响应新增公开 code，内部身份键在序列化前移除。名片与最近同玩都不改变房间协议、重连或 ELO 结算。
 
 ## 验证
 

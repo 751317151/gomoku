@@ -6,6 +6,7 @@ set -eu
 backup_file="${1:?请提供备份归档路径}"
 project="${2:-gomoku}"
 confirm="${3:-}"
+health_timeout="${HEALTH_TIMEOUT_SECONDS:-180}"
 [ "$confirm" = "--confirm" ] || { echo "恢复会覆盖现有数据卷；确认后追加 --confirm" >&2; exit 1; }
 
 cd "$(dirname "$0")/.."
@@ -39,5 +40,19 @@ docker run --rm -v "${volume}:/data" -v "${backup_dir}:/backup:ro" alpine tar xz
 echo "重新启动应用..."
 docker compose -p "$project" -f docker-compose.yml start app
 trap - EXIT INT TERM
+deadline=$(( $(date +%s) + health_timeout ))
+status=""
+while [ "$(date +%s)" -lt "$deadline" ]; do
+  status="$(docker inspect "${project}-app-1" --format '{{.State.Health.Status}}' 2>/dev/null || true)"
+  if [ "$status" = "healthy" ]; then
+    echo "PASS 应用已恢复健康"
+    break
+  fi
+  sleep 1
+done
+if [ "$status" != "healthy" ]; then
+  echo "恢复后应用健康检查超时，请用保护性归档回滚并查看 docker logs" >&2
+  exit 1
+fi
 echo "PASS 恢复完成。回滚归档：${pre_dir}/${pre_name}"
 echo "请打开大厅抽查最近对局与复盘，再决定是否清理旧归档。"

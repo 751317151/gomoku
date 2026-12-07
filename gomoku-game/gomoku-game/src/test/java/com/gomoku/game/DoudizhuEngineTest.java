@@ -33,6 +33,44 @@ class DoudizhuEngineTest {
     }
 
     @Test
+    void bidTurnTracksTheCurrentSeatAndStopsAfterTheLandlordIsAwarded() {
+        DoudizhuEngine engine = engine();
+        assertTrue(engine.isBidTurn(1));
+        assertFalse(engine.isBidTurn(0));
+        assertFalse(engine.isBidTurn(2));
+        assertFalse(engine.isBidTurn(4));
+        assertTrue(engine.applyMove(MoveCommand.action(DoudizhuEngine.NO_BID_ACTION), 1));
+        assertFalse(engine.isBidTurn(1));
+        assertTrue(engine.isBidTurn(2));
+        assertTrue(engine.applyMove(MoveCommand.action(3), 2));
+        assertEquals(2, engine.getLandlord());
+        assertFalse(engine.isBidding());
+        for (int side = 0; side <= 4; side++) assertFalse(engine.isBidTurn(side));
+    }
+
+    @Test
+    void malformedAndOutOfTurnBidsDoNotChangeTheDealOrAnyViewerState() {
+        DoudizhuEngine engine = engine();
+        List<Object> before = List.of(engine.getViewState(0), engine.getViewState(1),
+                engine.getViewState(2), engine.getViewState(3));
+        List<Integer> bottom = engine.getBottom();
+        assertFalse(engine.applyMove(null, 1));
+        assertFalse(engine.applyMove(MoveCommand.at(0, 0), 1));
+        for (int side : new int[]{0, 2, 3, 4}) {
+            assertFalse(engine.applyMove(MoveCommand.action(3), side));
+        }
+        assertEquals(0, engine.getMoveSeq());
+        assertEquals(List.of(), engine.getMoveHistory());
+        assertEquals(1, engine.getCurrentTurn());
+        assertFalse(engine.isOver());
+        assertEquals(bottom, engine.getBottom());
+        for (int viewer = 0; viewer <= 3; viewer++) assertEquals(before.get(viewer), engine.getViewState(viewer));
+        assertTrue(engine.applyMove(MoveCommand.action(3), 1), "Rejected commands must not prevent a valid bid");
+        assertEquals(1, engine.getMoveSeq());
+        assertEquals(1, engine.getLandlord());
+    }
+
+    @Test
     void bidderBecomesLandlordAndReceivesBottomCards() {
         DoudizhuEngine engine = engine();
         assertTrue(engine.applyMove(MoveCommand.action(DoudizhuEngine.NO_BID_ACTION), 1));
@@ -84,6 +122,43 @@ class DoudizhuEngineTest {
         engine.setHandForTest(2, List.of(4, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 3, 3));
         assertTrue(engine.playByIndices(1, List.of(0)));
         assertFalse(engine.playByIndices(2, List.of(1, 2, 3, 4, 5)), "不同张数的顺子不能压");
+    }
+
+    @Test
+    void mixedConsecutivePairsCannotFinishTheHandOnFreeLead() {
+        DoudizhuEngine engine = engine();
+        engine.setBiddingForTest(1, 2, 1);
+        engine.setHandForTest(1, List.of(3, 3, 4, 4, 5, 5, 7, 8));
+
+        assertMixedConsecutivePairsRejectedWithoutMutation(engine, 1);
+    }
+
+    @Test
+    void mixedConsecutivePairsCannotBeatALegalPairRun() {
+        DoudizhuEngine engine = engine();
+        engine.setBiddingForTest(1, 2, 1);
+        engine.setHandForTest(1, List.of(3, 3, 4, 4, 5, 5, 6, 6, 17));
+        engine.setHandForTest(2, List.of(5, 5, 6, 6, 7, 7, 9, 10));
+        assertTrue(engine.playByIndices(1, List.of(0, 1, 2, 3, 4, 5, 6, 7)));
+
+        assertMixedConsecutivePairsRejectedWithoutMutation(engine, 2);
+    }
+
+    private static void assertMixedConsecutivePairsRejectedWithoutMutation(DoudizhuEngine engine, int side) {
+        List<Integer> indices = List.of(0, 1, 2, 3, 4, 5, 6, 7);
+        List<Integer> handBefore = engine.getHand(side);
+        Object viewBefore = engine.getViewState(side);
+        int moveCountBefore = engine.getMoveCount();
+        int moveSeqBefore = engine.getMoveSeq();
+
+        assertFalse(engine.playByIndices(side, indices), "不能把夹带单牌的连对作为合法整手出完");
+        assertFalse(engine.canPlay(side, indices), "提示合法性检查也必须拒绝相同牌型");
+        assertEquals(handBefore, engine.getHand(side), "非法出牌不能消耗手牌");
+        assertEquals(moveCountBefore, engine.getMoveCount(), "非法出牌不能写入历史");
+        assertEquals(moveSeqBefore, engine.getMoveSeq(), "非法出牌不能推进版本");
+        assertEquals(side, engine.getCurrentTurn(), "非法出牌不能换手");
+        assertFalse(engine.isOver(), "非法出完不能触发获胜结算");
+        assertEquals(viewBefore, engine.getViewState(side), "公开桌面、倍数、记牌器与私有视图均保持原状");
     }
 
     @Test

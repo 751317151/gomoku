@@ -30,6 +30,7 @@ try {
   const seats=[];
   for(let i=0;i<4;i++){
     const client=await connect(),guest=await(await fetch(REST+'/api/guest',{method:'POST'})).json();
+    client.token=guest.token;
     client.send({type:'JOIN',gameType:'GEM_AUCTION',playerCount:4,playerName:'收藏家'+(i+1),guestToken:guest.token,
       ...(i?{roomId:seats[0].room}:{createRoom:true})});
     await until(()=>client.room&&client.session,'入座');seats.push(client);
@@ -57,7 +58,7 @@ try {
           check('重复出价不会改写已提交决定',client.seq===seq&&player(client,client.side).bid===5);
           const before=JSON.stringify(client.view),session=client.session;client.socket.close();
           await until(()=>client.socket.readyState===WebSocket.CLOSED,'断线');
-          const fresh=await connect();fresh.send({type:'RECONNECT',sessionId:session});
+          const fresh=await connect();fresh.token=client.token;fresh.send({type:'RECONNECT',sessionId:session,guestToken:fresh.token});
           await until(()=>fresh.view&&fresh.side===client.side,'重连');
           check('重连恢复图录收藏与本人暗投且不能重复行动',JSON.stringify(fresh.view)===before&&fresh.seq===seq&&fresh.view.legalActions.length===0);
           seats[i]=fresh;client=fresh;

@@ -183,10 +183,9 @@ class Cdp {
   if (!deckHiddenByDefault) throw new Error('默认页签下套牌筛选器应隐藏');
 
   await cdp.eval(`(() => {
-    const btn = Array.from(document.querySelectorAll('.lb-tab'))
-      .find(b => b.textContent.includes('卡牌'));
-    if (!btn) throw new Error('找不到卡牌页签');
-    btn.click();
+    const select = document.getElementById('lb-game-select');
+    if (!select) throw new Error('找不到玩法选择器');
+    select.value = 'CARD'; select.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
   await waitUntil(
     () => cdp.eval(`getComputedStyle(document.getElementById('recent-deck-filter')).display !== 'none'`),
@@ -245,9 +244,8 @@ class Cdp {
   // 所以先切到有记录的游戏，再验证列表与复盘弹窗。
   const gtype = process.env.GAME_TYPE || 'CONNECT4';
   await cdp.eval(`(() => {
-    const btn = Array.from(document.querySelectorAll('.lb-tab'))
-      .find(b => b.textContent.includes(${JSON.stringify(gtype === 'CONNECT4' ? '四子棋' : gtype)}));
-    if (btn) btn.click();
+    const select = document.getElementById('lb-game-select');
+    select.value = ${JSON.stringify(gtype)}; select.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
   await sleep(1500);
   const deckStateAfterLeave = await cdp.eval(`JSON.stringify({

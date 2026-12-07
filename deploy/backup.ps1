@@ -55,6 +55,7 @@ try {
         $entries = & docker run --rm -v "${resolvedOut}:/backup" alpine tar tzf "/backup/$archiveName"
         if ($LASTEXITCODE -ne 0) { throw '无法读取备份归档' }
         if (-not ($entries -match 'games/archive\.sqlite')) { throw '备份缺少 games/archive.sqlite' }
+        if (-not ($entries -match 'games/archive\.sqlite\.lock')) { throw '备份缺少 games/archive.sqlite.lock' }
         if (-not ($entries -match 'games/index\.jsonl')) { throw '备份缺少 games/index.jsonl' }
         Write-Host ("PASS 备份完成：{0} ({1:N0} bytes)" -f $target, (Get-Item -LiteralPath $target).Length)
     } finally {

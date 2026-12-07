@@ -9,6 +9,8 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -20,6 +22,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
 /**
@@ -32,36 +35,61 @@ final class GameArchive {
     private static final Gson GSON = new Gson();
     /** 用于识别 index.jsonl 是否被替换/轮转的前缀长度；只影响增量重放的起点。 */
     private static final int PREFIX_BYTES = 4096;
+    /**
+     * 一个 JVM 内可能同时存在多个 GameRecordService（测试、热重载或嵌入式多租户）。
+     * SQLite WAL 允许读写并行，但多个归档写事务仍会短暂争抢 RESERVED 锁。
+     * 按数据库路径串行化写事务，避免同进程内无意义的 SQLITE_BUSY。
+     */
+    private static final Map<String, Object> WRITE_LOCKS = new ConcurrentHashMap<>();
     private final String url;
     private final Path indexPath;
+    private final Path processLockPath;
+    private final Object writeLock;
 
     GameArchive(Path baseDir) {
         try {
             Files.createDirectories(baseDir);
             indexPath = baseDir.resolve("index.jsonl");
-            url = "jdbc:sqlite:" + baseDir.resolve("archive.sqlite").toAbsolutePath();
-            try (Connection connection = open(); Statement statement = connection.createStatement()) {
-                try (ResultSet version = statement.executeQuery("PRAGMA user_version")) {
-                    if (version.next() && version.getInt(1) > 1) {
-                        throw new IllegalStateException("对局历史索引版本高于当前程序，请使用匹配版本启动");
+            processLockPath = baseDir.resolve("archive.sqlite.lock");
+            Path databasePath = baseDir.resolve("archive.sqlite").toAbsolutePath().normalize();
+            url = "jdbc:sqlite:" + databasePath;
+            writeLock = WRITE_LOCKS.computeIfAbsent(databasePath.toString(), ignored -> new Object());
+            try {
+                withProcessWriteLock(() -> {
+                    try {
+                    try (Connection connection = open(); Statement statement = connection.createStatement()) {
+                        try (ResultSet version = statement.executeQuery("PRAGMA user_version")) {
+                            if (version.next() && version.getInt(1) > 1) {
+                                throw new IllegalStateException("对局历史索引版本高于当前程序，请使用匹配版本启动");
+                            }
+                        }
+                        statement.execute("PRAGMA journal_mode=WAL");
+                        statement.execute("CREATE TABLE IF NOT EXISTS games ("
+                                + "seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, "
+                                + "game_type TEXT, ended_at INTEGER NOT NULL, summary TEXT NOT NULL)");
+                        statement.execute("CREATE TABLE IF NOT EXISTS participants ("
+                                + "game_id TEXT NOT NULL REFERENCES games(id), position INTEGER NOT NULL, "
+                                + "identity_id TEXT, name TEXT, ai INTEGER NOT NULL, "
+                                + "PRIMARY KEY(game_id, position))");
+                        statement.execute("CREATE INDEX IF NOT EXISTS participants_identity ON participants(identity_id, ai, game_id)");
+                        statement.execute("CREATE INDEX IF NOT EXISTS participants_name ON participants(name, ai, game_id)");
+                        statement.execute("CREATE INDEX IF NOT EXISTS games_ended ON games(ended_at)");
+                        statement.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+                        statement.execute("PRAGMA user_version=1");
                     }
-                }
-                statement.execute("PRAGMA journal_mode=WAL");
-                statement.execute("CREATE TABLE IF NOT EXISTS games ("
-                        + "seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, "
-                        + "game_type TEXT, ended_at INTEGER NOT NULL, summary TEXT NOT NULL)");
-                statement.execute("CREATE TABLE IF NOT EXISTS participants ("
-                        + "game_id TEXT NOT NULL REFERENCES games(id), position INTEGER NOT NULL, "
-                        + "identity_id TEXT, name TEXT, ai INTEGER NOT NULL, "
-                        + "PRIMARY KEY(game_id, position))");
-                statement.execute("CREATE INDEX IF NOT EXISTS participants_identity ON participants(identity_id, ai, game_id)");
-                statement.execute("CREATE INDEX IF NOT EXISTS participants_name ON participants(name, ai, game_id)");
-                statement.execute("CREATE INDEX IF NOT EXISTS games_ended ON games(ended_at)");
-                statement.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
-                statement.execute("PRAGMA user_version=1");
+                    try {
+                        importLegacy(indexPath);
+                    } catch (SQLException e) {
+                        throw new IOException("无法重放对局摘要", e);
+                    }
+                    } catch (SQLException e) {
+                        throw new IOException("无法初始化对局历史索引", e);
+                    }
+                });
+            } catch (IOException e) {
+                throw new IllegalStateException("无法初始化对局历史索引", e);
             }
-            importLegacy(indexPath);
-        } catch (IOException | SQLException e) {
+        } catch (IOException e) {
             throw new IllegalStateException("无法初始化对局历史索引", e);
         }
     }
@@ -139,20 +167,35 @@ final class GameArchive {
     }
 
     void insert(GameRecord record) {
-        try (Connection connection = open()) {
-            connection.setAutoCommit(false);
-            try (PreparedStatement game = gameInsert(connection); PreparedStatement participant = participantInsert(connection)) {
-                insert(game, participant, record);
-                connection.commit();
-            } catch (SQLException | RuntimeException e) {
-                connection.rollback();
-                throw e;
+        try {
+            withProcessWriteLock(() -> insertWithinProcessLock(record));
+        } catch (IOException e) {
+            throw failure(new SQLException("无法获取对局归档进程锁", e));
+        }
+    }
+
+    /** 写锁已由调用方持有时执行单个索引事务，避免同一进程重复申请 FileLock。 */
+    void insertWithinProcessLock(GameRecord record) {
+        try {
+            try (Connection connection = open()) {
+                connection.setAutoCommit(false);
+                try (PreparedStatement game = gameInsert(connection); PreparedStatement participant = participantInsert(connection)) {
+                    insert(game, participant, record);
+                    connection.commit();
+                } catch (SQLException | RuntimeException e) {
+                    connection.rollback();
+                    throw e;
+                }
             }
         } catch (SQLException e) { throw failure(e); }
     }
 
-    /** 摘要日志的安全偏移：索引事务提交后才推进，崩溃时最多重放已提交的行（主键幂等）。 */
-    void markJournaled(long bytes) throws IOException {
+    /** 写锁已由调用方持有时推进摘要日志偏移。 */
+    void markJournaledWithinProcessLock(long bytes) throws IOException {
+        markJournaledLocked(bytes);
+    }
+
+    private void markJournaledLocked(long bytes) throws IOException {
         try (Connection connection = open()) {
             connection.setAutoCommit(false);
             try {
@@ -163,6 +206,54 @@ final class GameArchive {
                 throw e;
             }
         } catch (SQLException e) { throw failure(e); }
+    }
+
+    /** 摘要日志的安全偏移：索引事务提交后才推进，崩溃时最多重放已提交的行（主键幂等）。 */
+    void markJournaled(long bytes) throws IOException {
+        withProcessWriteLock(() -> markJournaledLocked(bytes));
+    }
+
+    @FunctionalInterface
+    interface WriteAction { void run() throws IOException; }
+
+    /**
+     * 跨进程保护摘要日志追加与 SQLite 偏移提交。
+     * 同 JVM 先用对象锁避免 OverlappingFileLockException，再申请 OS 文件锁。
+     */
+    void withProcessWriteLock(WriteAction action) throws IOException {
+        synchronized (writeLock) {
+            Files.createDirectories(processLockPath.getParent());
+            try (FileChannel channel = FileChannel.open(processLockPath,
+                    StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
+                FileLock lock = acquireFileLock(channel);
+                try {
+                    action.run();
+                } finally {
+                    lock.release();
+                }
+            }
+        }
+    }
+
+    private static FileLock acquireFileLock(FileChannel channel) throws IOException {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(15);
+        while (true) {
+            try {
+                FileLock lock = channel.tryLock();
+                if (lock != null) return lock;
+            } catch (OverlappingFileLockException ignored) {
+                // 另一个进程/线程刚释放锁，继续轮询直到有界超时。
+            }
+            if (System.nanoTime() >= deadline) {
+                throw new IOException("获取对局归档进程锁超时");
+            }
+            try {
+                Thread.sleep(25L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("等待对局归档进程锁时被中断", e);
+            }
+        }
     }
 
     private long importedOffset() throws SQLException {

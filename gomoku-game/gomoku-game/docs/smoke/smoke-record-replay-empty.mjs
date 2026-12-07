@@ -1,0 +1,153 @@
+// Exercise production replay functions and the real game catalog, without a server.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { Session } from 'node:inspector';
+import { join, resolve } from 'node:path';
+import { createContext, runInContext } from 'node:vm';
+
+const source = readFileSync(new URL('../../src/main/resources/static/app.js', import.meta.url), 'utf8');
+const catalog = readFileSync(new URL('../../src/main/resources/static/js/games.js', import.meta.url), 'utf8');
+const start = source.indexOf('function openRecordReplay(id, gameType) {');
+const end = source.indexOf('// 排行榜（分游戏页签）', start);
+assert.ok(start > 0 && end > start, 'Locate complete production replay functions');
+const functions = source.slice(start, end);
+const filename = 'app.js:record-replay-empty';
+const context = createContext({ addEventListener() {} }); context.window = context;
+runInContext(catalog, context);
+const draws = [];
+for (const [type, module] of Object.entries(context.GameModules)) {
+  if (!module.html) module.draw = (ctx, board, options) => draws.push({ type, board, options });
+}
+const session = new Session(); session.connect();
+const post = (method, params = {}) => new Promise((resolve, reject) => session.post(method, params, (error, result) => error ? reject(error) : resolve(result)));
+await post('Profiler.enable'); await post('Profiler.startPreciseCoverage', { callCount: true, detailed: true });
+runInContext(functions, context, { filename });
+const cases = [];
+async function check(label, test) {
+  try { await test(); cases.push({ label, passed: true }); }
+  catch (error) { cases.push({ label, passed: false, error: error.message }); }
+}
+const plain = value => JSON.parse(JSON.stringify(value));
+function prepare(record, { ok = true, missingNodes = false } = {}) {
+  const alerts = [], timers = new Map(); let nextTimer = 0;
+  const node = () => ({ style: {}, disabled: false, textContent: '', innerHTML: '', getContext: () => ({}),
+    classList: { shown: false, add() { this.shown = true; }, remove() { this.shown = false; } } });
+  const nodes = Object.fromEntries(['rm-share', 'rm-title', 'rm-sub', 'rm-canvas', 'rm-rpg-log', 'rm-play-btn', 'rm-slider', 'rm-step-text', 'replay-modal'].map(id => [id, node()]));
+  const controls = [node(), nodes['rm-play-btn'], node(), nodes['rm-slider']];
+  Object.assign(context, {
+    rmMoves: [], rmEffects: [], rmInitialBoard: null, rmTerminalInactiveSides: null, rmGameType: 'GOMOKU',
+    rmPlayerCount: 2, rmShareId: null, rmIndex: 0, rmTimer: null, rmPlaying: false, RM_SPEED: 350,
+    document: { getElementById: id => missingNodes && id !== 'replay-modal' ? null : nodes[id], querySelectorAll: () => missingNodes ? [] : controls },
+    fetch: async () => ({ ok, json: async () => record }), alert: text => alerts.push(text),
+    gameTypeLabel: type => type, formatStamp: () => '2026-12-07',
+    escHtml: text => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;'),
+    deepCopyBoard: board => board.map(row => [...row]),
+    setInterval: callback => { const id = ++nextTimer; timers.set(id, callback); return id; },
+    clearInterval: id => timers.delete(id), playStoneSound() {}
+  });
+  draws.length = 0;
+  return { nodes, controls, alerts, timers };
+}
+async function open(id = 'test-record', type) { context.openRecordReplay(id, type); await new Promise(resolve => setImmediate(resolve)); }
+function record(type = 'GOMOKU', moves = [], count = moves.length) {
+  return { gameType: type, moveHistory: moves, moveCount: count, moveEffects: [], reason: '认输',
+    participants: [{ name: '退出者', result: 'LOSE' }, { name: '胜方', result: 'WIN' }] };
+}
+for (const [type, module] of Object.entries(context.GameModules)) {
+  await check(type + ': a complete zero-action archive opens with result and inactive controls', async () => {
+    const rec = record(type); if (type === 'DOTS_BOXES') rec.terminalInactiveSides = [1];
+    const state = prepare(rec); await open();
+    assert.deepEqual(state.alerts, []);
+    assert.equal(state.nodes['replay-modal'].classList.shown, true);
+    assert.equal(state.nodes['rm-step-text'].textContent, '0/0');
+    assert.match(state.nodes['rm-sub'].innerHTML, /首次行动前结束/);
+    assert.match(state.nodes['rm-sub'].innerHTML, /退出者 LOSE.*胜方 WIN/);
+    assert.ok(state.controls.every(control => control.disabled));
+    assert.equal(state.nodes['rm-rpg-log'].style.display, 'none');
+    if (!module.html) {
+      assert.equal(state.nodes['rm-canvas'].style.display, '');
+      assert.deepEqual(plain(draws.at(-1).board), plain(module.initialBoard()));
+      if (type === 'DOTS_BOXES') assert.deepEqual(plain(draws.at(-1).options.terminalInactiveSides), [1]);
+    }
+    context.rmTogglePlay(); assert.equal(context.rmPlaying, false); assert.equal(state.timers.size, 0);
+  });
+}
+for (const [label, history, count] of [
+  ['missing', undefined, 0], ['omitted at storage limit', null, 601], ['null with zero count', null, 0],
+  ['object', {}, 0], ['string', '', 0], ['empty with positive count', [], 1],
+  ['empty with missing count', [], undefined], ['empty with string count', [], '0'],
+  ['empty with negative count', [], -1], ['empty with null count', [], null]
+]) {
+  await check('Unavailable or inconsistent archive: ' + label, async () => {
+    const state = prepare({ ...record(), moveHistory: history, moveCount: count });
+    context.rmMoves = [[0, 0, 1]];
+    await open(); assert.match(state.alerts[0], /棋谱未存档/);
+    assert.equal(state.nodes['replay-modal'].classList.shown, false);
+    assert.deepEqual(plain(context.rmMoves), [[0, 0, 1]], 'A failed open preserves the current replay');
+  });
+}
+await check('Stored initial board is preserved for a zero-action random setup', async () => {
+  const initial = context.GameModules.DARK_CHESS.initialBoard(); initial[0][0] = -1;
+  prepare({ ...record('DARK_CHESS'), initialBoard: initial }); await open();
+  assert.deepEqual(plain(draws.at(-1).board), plain(initial)); assert.notEqual(draws.at(-1).board, initial);
+});
+await check('Switching from zero to nonempty restores controls and normal board playback', async () => {
+  const state = prepare(record()); await open();
+  context.fetch = async () => ({ ok: true, json: async () => record('GOMOKU', [[0, 0, 1], [0, 1, 2]]) });
+  await open(); assert.ok(state.controls.every(control => !control.disabled));
+  assert.equal(state.nodes['rm-step-text'].textContent, '0/2');
+  assert.doesNotMatch(state.nodes['rm-sub'].innerHTML, /首次行动前结束/);
+  context.rmStep(1); assert.equal(draws.at(-1).board[0][0], 1);
+  context.rmSeek(2); assert.equal(draws.at(-1).board[0][1], 2);
+  context.rmTogglePlay(); assert.equal(context.rmIndex, 0); assert.equal(context.rmPlaying, true);
+  const tick = [...state.timers.values()][0]; tick(); tick(); tick();
+  assert.equal(context.rmIndex, 2); assert.equal(context.rmPlaying, false); assert.equal(state.timers.size, 0);
+  context.rmTogglePlay(); context.closeRecordReplay();
+  assert.equal(state.timers.size, 0); assert.equal(state.nodes['replay-modal'].classList.shown, false);
+});
+await check('Switching from a playing record to zero stops its timer', async () => {
+  const state = prepare(record('GOMOKU', [[0, 0, 1]])); await open(); context.rmTogglePlay();
+  assert.equal(state.timers.size, 1);
+  context.fetch = async () => ({ ok: true, json: async () => record() }); await open();
+  assert.equal(state.timers.size, 0); assert.equal(context.rmPlaying, false);
+});
+await check('Nonempty legacy records still open without an authoritative count', async () => {
+  const state = prepare({ ...record('GOMOKU', [[0, 0, 1]]), moveCount: undefined, gameType: null });
+  await open('legacy-id', 'GOMOKU'); assert.deepEqual(state.alerts, []); assert.equal(context.rmGameType, 'GOMOKU');
+});
+await check('Nonempty HTML reports, initial frame and escaped deck summaries still work', async () => {
+  const rec = record('HIGH_CARD', [[1, 2, 1]]); rec.participants[0] = { name: '<玩家>', result: 'LOSE', eloChange: -3, ai: true, deckLabel: '快攻', deckSummary: '<配比>' };
+  const state = prepare(rec); await open('bad/id');
+  assert.equal(state.nodes['rm-rpg-log'].style.display, 'block'); assert.match(state.nodes['rm-rpg-log'].innerHTML, /暗选/);
+  assert.equal(state.nodes['rm-step-text'].textContent, '1/1');
+  assert.match(state.nodes['rm-sub'].innerHTML, /&lt;玩家>/); assert.match(state.nodes['rm-sub'].innerHTML, /&lt;配比>/);
+  assert.equal(state.nodes['rm-share'].style.display, 'none');
+  context.rmSeek(0); assert.match(state.nodes['rm-rpg-log'].innerHTML, /还没有可回放的行动/);
+});
+await check('HTTP errors show loading feedback', async () => {
+  const state = prepare(null, { ok: false }); await open(); assert.deepEqual(state.alerts, ['对局记录加载失败']);
+});
+await check('Optional replay nodes do not prevent opening an archive', async () => {
+  const state = prepare(record(), { missingNodes: true }); await open(); assert.deepEqual(state.alerts, []);
+  assert.equal(state.nodes['replay-modal'].classList.shown, true); context.rmTogglePlay(); context.closeRecordReplay();
+});
+const captured = await post('Profiler.takePreciseCoverage'); await post('Profiler.stopPreciseCoverage'); session.disconnect();
+const script = captured.result.find(item => item.url === filename);
+const coverage = ['openRecordReplay', 'rmTogglePlay'].map(name => {
+  const fn = script.functions.find(item => item.functionName === name); const outer = fn.ranges[0]; let covered = 0;
+  for (let offset = outer.startOffset; offset < outer.endOffset; offset++) {
+    const range = script.functions.flatMap(item => item.ranges).filter(range => range.startOffset <= offset && range.endOffset > offset)
+      .sort((a, b) => (a.endOffset - a.startOffset) - (b.endOffset - b.startOffset))[0];
+    if (range?.count > 0) covered++;
+  }
+  return { name, coveredSourceUnits: covered, totalSourceUnits: outer.endOffset - outer.startOffset, sourceUnitPercent: covered / (outer.endOffset - outer.startOffset) * 100 };
+});
+await check('Changed production replay functions exceed 80% scoped V8 source-span coverage', () => { for (const item of coverage) assert.ok(item.sourceUnitPercent >= 80, JSON.stringify(item)); });
+const hash = text => createHash('sha256').update(text).digest('hex').toUpperCase();
+const report = { appSha256: hash(source), catalogSha256: hash(catalog), scriptSha256: hash(readFileSync(new URL(import.meta.url), 'utf8')),
+  scope: 'Production functions and catalog; canvas draw is observed at the rendering boundary. V8 source-span coverage is not line or project coverage.',
+  coverage, passed: cases.filter(c => c.passed).length, failed: cases.filter(c => !c.passed).length, cases };
+const out = resolve(process.env.OUT_DIR || 'target/record-replay-empty'); mkdirSync(out, { recursive: true });
+writeFileSync(join(out, 'result.json'), JSON.stringify(report, null, 2));
+console.log(JSON.stringify(report, null, 2)); if (report.failed) process.exitCode = 1;

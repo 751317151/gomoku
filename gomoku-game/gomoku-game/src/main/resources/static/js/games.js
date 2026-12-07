@@ -708,7 +708,8 @@
         '红方先手，棋子只能沿深色格斜向前进一格；兵不能后退，王可以任意斜向移动一格。',
         '若相邻格有对方棋子、其后方空格为空，可以跳过并吃掉它。',
         '只要存在吃子就必须吃；连吃时同一枚棋子继续跳，直到不能继续吃为止。',
-        '兵抵达对方底线即升为王。一方无子或无合法走法即判负。'
+        '兵抵达对方底线即升为王。一方无子或无合法走法即判负。',
+        '连续 80 个半回合没有吃子或升王时，判为和棋。'
       ],
       tips: ['优先保住通往底线的通路，升王后战力大幅提升。', '不要把棋子送到对手的连吃路线上。']
     },
@@ -1369,6 +1370,13 @@
       ctx.fillRect(0, 0, W, H);
 
       const view = opts.view || {};
+      const playerCount = [view.playerCount, opts.playerCount]
+        .find(count => Number.isInteger(count) && count >= 2 && count <= 4) || 4;
+      const inactive = new Set(Array.isArray(opts.terminalInactiveSides)
+        ? opts.terminalInactiveSides.filter(side => Number.isInteger(side) && side > 0 && side <= playerCount) : []);
+      if (Array.isArray(view.players)) {
+        view.players.forEach(player => { if (player.eliminated) inactive.add(player.side); });
+      }
       const turn = Number(view.turn) || opts.currentTurn || 1;
       const activeColor = FLIGHT_COLORS[turn - 1] || '#fff';
 
@@ -1380,7 +1388,7 @@
         ctx.fillRect(pad + c * cell, pad + r * cell, cell, cell);
         ctx.strokeStyle = '#0c131a';
         ctx.strokeRect(pad + c * cell, pad + r * cell, cell, cell);
-        if (owner >= 0 && owner + 1 <= (view.playerCount || 4)) {
+        if (owner >= 0 && owner + 1 <= playerCount) {
           ctx.fillStyle = 'rgba(255,255,255,0.65)';
           ctx.font = 'bold 8px sans-serif';
           ctx.textAlign = 'left';
@@ -1398,7 +1406,7 @@
 
       // 四个 2×2 基地：每个棋子独立一格，避免四枚叠在同一个坐标无法点选。
       FLIGHT_BASES.forEach((cells, i) => {
-        if (i + 1 > (view.playerCount || 4)) return;
+        if (i + 1 > playerCount) return;
         const minR = Math.min(...cells.map(x => x[0]));
         const minC = Math.min(...cells.map(x => x[1]));
         ctx.fillStyle = FLIGHT_COLORS[i] + '18';
@@ -1411,6 +1419,13 @@
           ctx.lineWidth = 1;
           ctx.strokeRect(pad + c * cell + 3, pad + r * cell + 3, cell - 6, cell - 6);
         });
+        if (inactive.has(i + 1)) {
+          ctx.fillStyle = FLIGHT_COLORS[i];
+          ctx.font = 'bold 10px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(this.sides[i].label + '方已退出', pad + (minC + 1) * cell, pad + (minR + 1) * cell);
+        }
       });
 
       // 中心终点
@@ -1428,6 +1443,8 @@
       const stacks = new Map();
       for (let r = 0; r < this.rows; r++) for (let c = 0; c < this.cols; c++) {
         if (!board[r] || !board[r][c]) continue;
+        const side = Math.floor(board[r][c] / 10);
+        if (side < 1 || side > playerCount || inactive.has(side)) continue;
         const key = r + ',' + c;
         if (!stacks.has(key)) stacks.set(key, []);
         stacks.get(key).push(board[r][c]);
@@ -1435,6 +1452,7 @@
       if (Array.isArray(view.players)) {
         stacks.clear();
         view.players.forEach(p => {
+          if (p.side < 1 || p.side > playerCount || inactive.has(p.side)) return;
           const positions = Array.isArray(p.positions) ? p.positions : [];
           positions.forEach((pos, piece) => {
             let r, c;
@@ -1501,7 +1519,7 @@
 
       // 顶部行动条：骰子、阶段和当前颜色，手机端也能一眼看懂该做什么。
       const phase = view.phase || (view.over ? 'FINISHED' : 'MOVE');
-      const phaseText = view.over ? '本局结束'
+      const phaseText = opts.replaying ? '复盘' : view.over ? '本局结束'
         : phase === 'SKIP' ? (myTurnText(view, opts) ? '无棋可走 · 点击跳过' : '等待跳过')
         : phase === 'ROLLING' ? '等待掷骰'
         : (myTurnText(view, opts) ? '选择棋子，再点高亮落点' : '等待对手走子');
@@ -1608,7 +1626,8 @@
         const left=this.padding+(side-1)*w;
         ctx.fillStyle=this.colors[side-1];ctx.fillRect(left,52,w-8,3);
         ctx.textAlign='left';ctx.font='14px "Noto Sans SC",sans-serif';
-        ctx.fillText(side+'号'+(v?.players[side-1]?.active===false?' · 退出':''),left,count>2?73:78);
+        const terminalInactive=Array.isArray(opts.terminalInactiveSides)&&opts.terminalInactiveSides.includes(side);
+        ctx.fillText(side+'号'+(v?.players[side-1]?.active===false||terminalInactive?' · 退出':''),left,count>2?73:78);
         ctx.textAlign='right';ctx.font=(count>2?'bold 20px':'bold 23px')+' Georgia,serif';
         ctx.fillText(p.scores[side-1]+' 格',left+w-10,count>2?95:80);
       }
@@ -2168,9 +2187,9 @@
         '每人先发两张牌，庄家一张明牌一张暗牌；使用多副牌洗牌。',
         '轮到你时可选择「要牌」或「停牌」；A 可算 1 或 11，J/Q/K 算 10。',
         '超过 21 点即爆牌判负；正好 21 点自动停牌。',
-        '所有人停牌后庄家揭示暗牌，庄家 17 点及以上停牌；点数高者胜，同点平局。'
+        '所有人行动完成后庄家亮牌，庄家 17 点（含软 17）及以上停牌。起手两张黑杰克胜过普通 21 点；双方黑杰克才平局，其他同点平局。'
       ],
-      tips: ['庄家明牌是 7 以上时，自己 12–16 点要更谨慎。', 'A 加 10 点的黑杰克是最强起手。']
+      tips: ['软点数含算 11 的 A，超点会自动改算 1；硬点数没有这层缓冲。', '每席独立对庄家结算；爆牌或离场判负，其他人继续。休闲局不计排位。']
     },
     actionLabels: ['要牌', '停牌'],
     initialBoard() { return null; }, draw() {}, hitTest() { return null; },
@@ -2209,12 +2228,54 @@
       steps: [
         '每人手中有 1–10 的牌，每轮同时暗选一张，全部提交后揭晓。',
         '本轮最大牌得 1 分，并列最大都得分；第五轮决胜轮得 2 分。',
-        '每局有一次「王牌」机会：指定一张牌使其牌值翻倍，使用后本局不能再使用。'
+        '先选择手牌，可选「王牌」预览翻倍牌值，再点击确认暗选；确认前可取消，提交后本轮不能更改。每局王牌只能使用一次。',
+        '本轮全部提交后，牌值、王牌与得分一起揭晓。已揭晓牌会保留在牌桌记录中，未揭晓的王牌消耗不会提前公开。'
       ],
       tips: ['前几轮不必过早交大牌，决胜轮双倍计分更关键。', '王牌翻倍后仍可能被更大的牌压过，算好剩余牌。']
     },
     initialBoard() { return null; }, draw() {}, hitTest() { return null; },
     drawGhost() {}, isLegal() { return false; }, applyEffects() {}, legalMoves() { return []; }
+  };
+
+  const LIARS_DICE = {
+    name: '骰盅吹牛', html: true, panel: 'liars-dice-panel', render: 'renderLiarsDicePanel',
+    minPlayers: 2, maxPlayers: 8, defaultPlayers: 4, stepTime: 30, totalTime: 600, icon: '⚅',
+    footer: '2–8 人 · 暗骰叫注 · 开盅质疑 · 最后留场者胜',
+    rules: {
+      goal: '保住你的骰子，成为最后仍有骰子的玩家。',
+      steps: [
+        '每人起手 5 颗普通六面骰，每轮自动重摇，只有你能看到自己的点数。1 点不是万能点。',
+        '轮到你时叫「至少几个几点」，指所有在场玩家合计的该点数骰子。数量不能超过当前总骰数。',
+        '新叫注必须数量更大，或数量相同而点数更大。例如「3 个 4 点」可接「3 个 5 点」或「4 个 1 点」。选择数量和点数后，点击确认才会提交。',
+        '不相信上一位就选「开盅质疑」。本轮所有骰子公开，实际数量大于或等于叫注则质疑者输，否则叫注者输。',
+        '输者失去 1 颗骰子；没有骰子即淘汰，其余人继续。每次开盅后全体存活者重摇，输者先叫；输者淘汰则其下一位先叫。',
+        '有人提前退出时，本轮叫注作废，其余人重摇，从退出者的下一位继续；只剩一位时立即获胜。'
+      ],
+      tips: ['先数自己的骰子，再结合全桌剩余数量判断叫注是否可信。', '数量优先于点数：加一颗后可以重新从 1 点叫起。', '上一轮揭晓只解释上一轮结果，新一轮骰子已重摇，不能照抄旧点数。']
+    },
+    actionLabels: ['开盅质疑'],
+    initialBoard() { return null; }, draw() {}, hitTest() { return null; },
+    drawGhost() {}, isLegal() { return false; }, applyEffects() {}, legalMoves() { return []; }
+  };
+
+  const BATTLESHIP = {
+    name: '战舰', html: true, panel: 'battleship-panel', render: 'renderBattleshipPanel',
+    minPlayers: 2, maxPlayers: 2, defaultPlayers: 2, stepTime: 45, totalTime: 900, icon: '⚓',
+    footer: '双人海战 · 秘密布舰 · 10×10 搜索海域 · 命中后追击',
+    rules: {
+      goal: '先击沉对方全部五艘舰船。',
+      steps: [
+        '双方同步秘密部署航母、战列舰、巡洋舰、潜艇和驱逐舰（长度 5、4、3、3、2）；舰船不能越界或重叠。',
+        '按坐标方向布置舰船；点「旋转方向」切换横向/纵向，也可随机放置当前舰船。',
+        '双方依次放完舰队后，系统随机决定先手。点击敌方海域任意未搜索格进行射击。',
+        '命中、未命中及击沉提示会公开；己方海域记录来袭弹着点，敌方未命中的舰位始终保密。',
+        '击中后可根据周围相邻格追击。击沉五艘舰船的玩家获胜；结束后双方舰队公开复盘。'
+      ],
+      tips: ['命中后优先搜索上下左右相邻格，沿舰身方向连续追击。', '未命中的敌方格可用棋盘格间隔排查，之后再回填空隙。', '布舰时混合横竖方向并避免总贴边，减少对手推断。']
+    },
+    actionLabels: ['射击'],
+    initialBoard() { return null; }, draw() {}, hitTest() { return null; }, drawGhost() {},
+    isLegal() { return false; }, applyEffects() {}, legalMoves() { return []; }
   };
 
   const UNO = {
@@ -2275,7 +2336,8 @@
         '叫分最高者成为地主并获得 3 张底牌，地主先出牌。',
         '出牌必须与桌上牌型相同且更大；炸弹可压普通牌型，火箭（大小王）最大。',
         '牌型：单张、对子、三张、三带一/二、顺子（≥5 张）、连对（≥3 对）、飞机、四带二、炸弹、火箭。',
-        '两名农民都过牌后，由最后出牌者重新自由领出。'
+        '两名农民都过牌后，由最后出牌者重新自由领出。',
+        '叫分阶段有人认输、离房或被超时判负时，退出者负，其余两人共同胜；确定地主后，地主退出则两农民胜，农民退出则地主胜。'
       ],
       tips: [
         '农民不要压队友的牌；配合让队友先走完比抢出牌更重要。',
@@ -2287,6 +2349,6 @@
     drawGhost() {}, isLegal() { return false; }, applyEffects() {}, legalMoves() { return []; }
   };
 
-  window.GameModules = { HIGH_CARD, BLACKJACK, BOMB_CAT, DOUDIZHU, GOMOKU, REVERSI, GO9, XIANGQI, CHECKERS, JUNGLE, DARK_CHESS, FLIGHT_CHESS, CONNECT4, ULTIMATE_TTT, DOTS_BOXES, RPG, CARD, NIM, QUIZ, DICE_RACE, GEM_AUCTION, UNO };
+  window.GameModules = { HIGH_CARD, BLACKJACK, BOMB_CAT, DOUDIZHU, GOMOKU, REVERSI, GO9, XIANGQI, CHECKERS, JUNGLE, DARK_CHESS, FLIGHT_CHESS, CONNECT4, ULTIMATE_TTT, DOTS_BOXES, RPG, CARD, NIM, QUIZ, DICE_RACE, GEM_AUCTION, LIARS_DICE, BATTLESHIP, UNO };
 })();
 

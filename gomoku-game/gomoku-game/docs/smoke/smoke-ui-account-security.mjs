@@ -97,6 +97,24 @@ class Page {
     return result.result.value;
   }
 
+  async click(selector) {
+    const point = await this.eval('(() => { const el=document.querySelector(' + JSON.stringify(selector) + ');'
+      + 'if(!el || el.disabled || !el.getClientRects().length) throw Error("不可点击: " + ' + JSON.stringify(selector) + ');'
+      + 'const r=el.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()');
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+      await this.send('Input.dispatchMouseEvent', {
+        type, ...point,
+        ...(type === 'mouseMoved' ? {} : { button: 'left', clickCount: 1 })
+      });
+    }
+  }
+
+  async key(key, code, value) {
+    for (const type of ['keyDown', 'keyUp']) {
+      await this.send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: value });
+    }
+  }
+
   async screenshot(name) {
     mkdirSync(OUT, { recursive: true });
     const result = await this.send('Page.captureScreenshot', { format: 'png' });
@@ -122,7 +140,7 @@ try {
     width: 1280, height: 900, deviceScaleFactor: 1, mobile: false
   });
   await page.send('Page.addScriptToEvaluateOnNewDocument', {
-    source: `window.alert=function(m){window.__lastAlert=String(m);};window.confirm=function(){return true;};`
+    source: `window.alert=function(m){window.__lastAlert=String(m);};window.confirm=function(){return true;};window.prompt=function(){window.__promptCalls=(window.__promptCalls||0)+1;return null;};`
   });
 
   const username = ('uisecure' + Date.now().toString(36)).slice(0, 20);
@@ -225,6 +243,40 @@ try {
   const rotatedCode = await page.eval(
     "document.getElementById('recovery-code-value').textContent.replace(/-/g,'')");
   check('改密后自动轮换恢复码', rotatedCode.length === 20 && rotatedCode !== recoveryCode);
+  await page.eval('closeRecoveryCode()');
+
+  await page.click('#account-rotate-recovery');
+  await until(() => page.eval("!document.getElementById('recovery-rotate-panel').hidden"), '打开恢复码轮换表单');
+  await until(() => page.eval("document.activeElement.id === 'account-rotate-password'"), '轮换表单密码框获得焦点');
+  const rotateOpen = await page.eval("({expanded:document.getElementById('account-rotate-recovery').getAttribute('aria-expanded'),focus:document.activeElement.id,promptCalls:window.__promptCalls||0})");
+  check('轮换表单展开并自动聚焦当前密码', rotateOpen.expanded === 'true'
+    && rotateOpen.focus === 'account-rotate-password' && rotateOpen.promptCalls === 0, JSON.stringify(rotateOpen));
+
+  await page.eval("document.getElementById('account-rotate-password').value='discard-me'");
+  await page.key('Escape', 'Escape', 27);
+  const cancelledRotation = await page.eval("({hidden:document.getElementById('recovery-rotate-panel').hidden,expanded:document.getElementById('account-rotate-recovery').getAttribute('aria-expanded'),cleared:document.getElementById('account-rotate-password').value==='',focus:document.activeElement.id})");
+  check('Escape取消轮换并清除密码、恢复触发按钮焦点', cancelledRotation.hidden
+    && cancelledRotation.expanded === 'false' && cancelledRotation.cleared
+    && cancelledRotation.focus === 'account-rotate-recovery', JSON.stringify(cancelledRotation));
+
+  await page.click('#account-rotate-recovery');
+  await page.eval("document.getElementById('account-rotate-password').value='WrongSecure999'");
+  await page.click('#account-rotate-submit');
+  await until(() => page.eval("document.getElementById('account-security-status').textContent.includes('密码错误')"), '错误密码被拒');
+  check('错误当前密码不会关闭轮换表单或替换恢复码', await page.eval(
+    "!document.getElementById('recovery-rotate-panel').hidden && !document.getElementById('recovery-code-modal').classList.contains('show')"));
+
+  await page.eval("document.getElementById('account-rotate-password').value=" + JSON.stringify(newPassword));
+  await page.click('#account-rotate-submit');
+  await until(() => page.eval("document.getElementById('recovery-code-modal').classList.contains('show')"), '轮换后展示新恢复码');
+  const securityRotatedCode = await page.eval(
+    "document.getElementById('recovery-code-value').textContent.replace(/-/g,'')");
+  check('轮换成功换发不同的一次性恢复码', securityRotatedCode.length === 20
+    && securityRotatedCode !== rotatedCode, securityRotatedCode.length + ':' + securityRotatedCode);
+  check('轮换成功后清除密码输入且不调用原生 prompt', await page.eval(
+    "document.getElementById('account-rotate-password').value==='' && document.getElementById('recovery-rotate-panel').hidden && (window.__promptCalls||0)===0"));
+  await page.eval('closeRecoveryCode()');
+
   await page.eval('closeRecoveryCode(); closeAccountSecurity()');
   await page.eval('openPasswordRecovery()');
   check('忘记密码入口可打开', await page.eval(
@@ -239,7 +291,13 @@ try {
   check('旧恢复码在改密后失效', await page.eval(
     "document.getElementById('account-recovery-modal').classList.contains('show')"));
 
-  await page.eval(`document.getElementById('account-recovery-code').value = '${rotatedCode}';`);
+  await page.eval("document.getElementById('account-recovery-code').value=" + JSON.stringify(rotatedCode));
+  await page.eval('recoverAccountWithCode()');
+  await until(() => page.eval("document.getElementById('account-recovery-status').textContent.includes('恢复码错误')"), '手动轮换前恢复码失效');
+  check('手动轮换后此前恢复码立即失效', await page.eval(
+    "document.getElementById('account-recovery-modal').classList.contains('show')"));
+
+  await page.eval("document.getElementById('account-recovery-code').value=" + JSON.stringify(securityRotatedCode));
   await page.eval('recoverAccountWithCode()');
   await until(() => page.eval(
     "document.getElementById('recovery-code-modal').classList.contains('show')"), '恢复成功展示新恢复码');
@@ -259,7 +317,7 @@ try {
   check('新恢复会话可读取账号', recoveredMe.status === 200, 'status=' + recoveredMe.status);
   const recoveredCode = await page.eval(
     "document.getElementById('recovery-code-value').textContent.replace(/-/g,'')");
-  check('恢复成功换发新恢复码', recoveredCode.length === 20 && recoveredCode !== rotatedCode);
+  check('恢复成功换发新恢复码', recoveredCode.length === 20 && recoveredCode !== securityRotatedCode);
   await page.eval('closeRecoveryCode()');
 
   await page.eval('closeAccountSecurity()');
@@ -267,6 +325,26 @@ try {
     width: 390, height: 844, deviceScaleFactor: 2, mobile: true
   });
   await page.eval('openAccountSecurity()');
+  await page.click('#account-rotate-recovery');
+  await until(() => page.eval("!document.getElementById('recovery-rotate-panel').hidden"), '手机端打开恢复码轮换表单');
+  const rotationMobile = await page.eval(`(() => {
+    const box = document.querySelector('#account-security-modal .account-security-box');
+    const panel = document.getElementById('recovery-rotate-panel');
+    const buttons = [...panel.querySelectorAll('button')].filter(b => b.getClientRects().length > 0);
+    return {
+      overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      right: box.getBoundingClientRect().right, viewport: innerWidth,
+      small: buttons.filter(b => b.getBoundingClientRect().height < 44)
+        .map(b => b.textContent.trim() + ':' + b.getBoundingClientRect().height)
+    };
+  })()`);
+  check('390px 轮换表单不横溢且可见操作按钮均达到 44px',
+    !rotationMobile.overflow && rotationMobile.right <= rotationMobile.viewport + 0.5
+      && rotationMobile.small.length === 0, JSON.stringify(rotationMobile));
+  await page.screenshot('account-security-mobile-rotation-form');
+  await page.click('#account-rotate-cancel');
+  check('手机端取消轮换清空密码并关闭表单', await page.eval(
+    "document.getElementById('recovery-rotate-panel').hidden && document.getElementById('account-rotate-password').value===''"));
   // 新手引导与账号弹层曾是同一 z-index，引导在 DOM 中靠后会遮住账号安全。
   check('弹层不被新手引导遮挡', await page.eval(`(() => {
     const modal = document.getElementById('account-security-modal');
@@ -282,7 +360,7 @@ try {
     const modal = [...document.querySelectorAll('.account-security-modal')]
       .find(el => el.classList.contains('show'));
     const box = modal.querySelector('.account-security-box');
-    const buttons = [...modal.querySelectorAll('button')];
+    const buttons = [...modal.querySelectorAll('button')].filter(b => !b.disabled && b.getClientRects().length > 0);
     return {
       overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
       boxRight: box.getBoundingClientRect().right,

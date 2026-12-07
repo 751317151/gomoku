@@ -263,6 +263,9 @@ public class BombCatEngine implements GameEngine {
 
     private boolean drawForTurn(int side) {
         if (pendingReinsertSide != 0) return false;
+        // 预览只描述行动前的牌库顺序；抽牌（或触发弃牌回收）后立即作废，
+        // 包括抽到炸弹并进入拆弹阶段，不能把旧的炸弹顶部继续显示成现状。
+        clearPeek();
         Card card = draw();
         if (card == null) {
             over = true;
@@ -287,6 +290,7 @@ public class BombCatEngine implements GameEngine {
             discard.add(card);
             history.add(new int[]{side, DRAW_ACTION, CardType.BOMB.ordinal(), 0});
             seq++;
+            log.add(nameOf(side) + " 没有拆弹器，出局");
             eliminate(side);
             return true;
         }
@@ -355,7 +359,6 @@ public class BombCatEngine implements GameEngine {
             if (pendingBomb != null) discard.add(pendingBomb);
             pendingBomb = null;
         }
-        log.add(nameOf(side) + " 没有拆弹器，出局");
         int remaining = activeCount();
         if (remaining <= 1) {
             finish();
@@ -476,11 +479,17 @@ public class BombCatEngine implements GameEngine {
     public List<Card> getHand(int side) {
         return side >= 1 && side <= count ? new ArrayList<>(hands.get(side)) : Collections.emptyList();
     }
+    /** 预知仅对当前预知者返回，且调用方拿到独立副本。 */
+    public List<Card> getPeekCards(int viewerSide) {
+        return viewerSide >= 1 && viewerSide <= count && viewerSide == peekSide
+                ? new ArrayList<>(peekCards) : Collections.emptyList();
+    }
+    public int getActivePlayerCount() { return activeCount(); }
     public int getDeckCount() { return deck.size(); }
     public int getDiscardCount() { return discard.size(); }
     public int getPlayerCount() { return count; }
     public int getPendingReinsertSide() { return pendingReinsertSide; }
-    public boolean isActive(int side) { return side >= 1 && side <= count && active[side]; }
+    @Override public boolean isActive(int side) { return side >= 1 && side <= count && active[side]; }
     public boolean hasCard(int side, CardType type) { return findCard(side, type) >= 0; }
 
     @Override

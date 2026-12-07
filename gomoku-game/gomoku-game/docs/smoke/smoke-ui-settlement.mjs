@@ -1,4 +1,4 @@
-// 结算页玩法解释与「匹配下一局」验收：真实 Chrome 双上下文 + 真实房间。
+// 结算页验收：玩法解释、赛后快捷社交、好友关系同步与「匹配下一局」；真实 Chrome 双上下文 + 真实房间。
 // 启动独立 Chrome --remote-debugging-port=9346；可覆盖 CDP_PORT/APP_URL/API_BASE/WS_URL/OUT_DIR。
 import { mkdirSync, writeFileSync } from 'node:fs';
 const CDP_PORT = process.env.CDP_PORT || 9346;
@@ -22,7 +22,7 @@ function check(name, condition, detail) {
 async function until(predicate, label, timeout = 15000) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
-    if (await predicate()) return;
+    if (await predicate()) return true;
     await sleep(100);
   }
   throw new Error('等待超时: ' + label);
@@ -157,9 +157,9 @@ try {
   const room = await desktop.eval('roomId');
   await mobile.eval("selectedGameType='GOMOKU';document.getElementById('join-code').value="
     + JSON.stringify(room.replace(/^ROOM-/, '')) + ';joinByCode();');
-  await until(() => desktop.eval("gameState==='PLAYING'") && mobile.eval("gameState==='PLAYING'"), '双方开局');
+  await until(async () => await desktop.eval("gameState==='PLAYING'") && await mobile.eval("gameState==='PLAYING'"), '双方开局');
   await desktop.eval("send({type:'SURRENDER'});");
-  await until(() => desktop.eval("gameState==='OVER'") && mobile.eval("gameState==='OVER'"), '双方结算');
+  await until(async () => await desktop.eval("gameState==='OVER'") && await mobile.eval("gameState==='OVER'"), '双方结算');
   await until(() => desktop.eval("document.getElementById('gameover-overlay').classList.contains('show')"),
     '结算浮层');
 
@@ -185,6 +185,87 @@ try {
   check('私人房结算不出现「匹配下一局」', privateState.nextMatch === 'none'
     && privateState.barNextMatch === 'none', JSON.stringify(privateState));
 
+  // 赛后社交：真实终局后，双方都能在结算页看到对手，并能直接发出好友申请。
+  // Loading rows deliberately contain a disabled placeholder action. Wait for
+  // the real relationship and enabled button before attempting a friend request.
+  const socialReady = await until(() => desktop.eval("(()=>{const panel=document.getElementById('gameover-social'),button=document.querySelector('#gameover-social-list .gameover-social-action');return panel&&!panel.hidden&&button&&!button.disabled&&button.textContent.includes('加好友')&&panel.textContent.includes('交手 1 场');})()"), '赛后社交卡', 15000).catch(() => false);
+  const socialState = await desktop.eval(`(() => ({
+    visible: !document.getElementById('gameover-social').hidden,
+    text: document.getElementById('gameover-social-list').textContent,
+    action: document.querySelector('#gameover-social-list .gameover-social-action')?.textContent || '',
+    overflow: document.getElementById('gameover-social').scrollWidth > document.getElementById('gameover-social').clientWidth + 1
+  }))()`);
+  check('赛后结算展示真人对手社交卡', socialReady && socialState.visible
+    && socialState.text.includes('结算手机乙') && socialState.text.includes('交手 1 场'), JSON.stringify(socialState));
+  check('陌生人赛后可直接加好友', socialState.action.includes('加好友'), JSON.stringify(socialState));
+  await desktop.eval("document.querySelector('#gameover-social-list .gameover-social-action').click(); true");
+  const socialPending = await until(() => desktop.eval("document.getElementById('gameover-social-list').textContent.includes('申请已发送')"), '好友申请状态', 15000).catch(() => false);
+  check('赛后加好友后关系立即更新', socialPending, await desktop.eval("document.getElementById('gameover-social-list').textContent"));
+  const requestState = await desktop.eval("document.getElementById('gameover-social-list').textContent");
+  check('赛后社交卡不再把已申请玩家误报为新对手', requestState.includes('申请已发送') && !requestState.includes('本局新对手'), requestState);
+  const socialActionAfterRequest = await desktop.eval("document.querySelector('#gameover-social-list .gameover-social-action').textContent");
+  check('申请后动作切换为查看名片', socialActionAfterRequest.includes('查看名片'), socialActionAfterRequest);
+  const pendingOnMobile = await until(() => mobile.eval("document.getElementById('gameover-social-list').textContent.includes('对方申请加你')"), '对方收到申请', 15000).catch(() => false);
+  check('对手结算页收到好友申请', pendingOnMobile, await mobile.eval("document.getElementById('gameover-social-list').textContent"));
+  await mobile.eval("document.querySelector('#gameover-social-list .gameover-social-action').click(); true");
+  const accepted = await until(() => mobile.eval("document.getElementById('gameover-social-list').textContent.includes('已是好友')"), '同意赛后好友', 15000).catch(() => false);
+  check('对手可在结算页直接同意好友', accepted, await mobile.eval("document.getElementById('gameover-social-list').textContent"));
+  const friendConfirmed = await until(() => desktop.eval("document.getElementById('gameover-social-list').textContent.includes('已是好友')"), '好友关系同步', 15000).catch(() => false);
+  check('好友关系在双方结算页同步', friendConfirmed, await desktop.eval("document.getElementById('gameover-social-list').textContent"));
+
+  const settlementRoom = await desktop.eval('roomId');
+  const postgameInviteReady = await until(() => desktop.eval(
+    "!!document.querySelector('#gameover-social-list [data-postgame-duel=invite]')"), '赛后约战入口', 15000).catch(() => false);
+  check('同一结算房好友可直接发起下一局约战', postgameInviteReady,
+    await desktop.eval("document.getElementById('gameover-social-list').textContent"));
+  const postgameMobileActions = await mobile.eval(`(() => {
+    const panel = document.getElementById('gameover-social');
+    const buttons = Array.from(panel.querySelectorAll('.gameover-social-action'))
+      .map(button => { const rect = button.getBoundingClientRect(); return {
+        action: button.dataset.postgameDuel || button.textContent.trim(),
+        height: Math.round(rect.height), left: rect.left, right: rect.right
+      }; });
+    return { buttons, overflow: document.documentElement.scrollWidth > innerWidth + 1,
+      panelOverflow: panel.scrollWidth > panel.clientWidth + 1 };
+  })()`);
+  check('手机赛后约战操作均达到 44px 且无横向溢出', postgameMobileActions.buttons.length >= 2
+    && postgameMobileActions.buttons.every(button => button.height >= 44)
+    && !postgameMobileActions.overflow && !postgameMobileActions.panelOverflow,
+    JSON.stringify(postgameMobileActions));
+  await desktop.eval("document.querySelector('#gameover-social-list [data-postgame-duel=invite]').click();");
+  const outgoingDuel = await until(() => desktop.eval(
+    "document.getElementById('gameover-social-list').textContent.includes('等待应战')"), '赛后约战已发送', 15000).catch(() => false);
+  check('发起后结算卡显示等待应战', outgoingDuel,
+    await desktop.eval("document.getElementById('gameover-social-list').textContent"));
+  const incomingDuel = await until(() => mobile.eval(
+    "!!document.querySelector('#gameover-social-list [data-postgame-duel=accept]')"), '对手收到赛后约战', 15000).catch(() => false);
+  check('对手结算卡可直接接受约战', incomingDuel,
+    await mobile.eval("document.getElementById('gameover-social-list').textContent"));
+  const incomingDuelLayout = await mobile.eval(`(() => {
+    const panel = document.getElementById('gameover-social');
+    const panelRect = panel.getBoundingClientRect();
+    const buttons = Array.from(panel.querySelectorAll('[data-postgame-duel]')).map(button => {
+      const rect = button.getBoundingClientRect();
+      return { action: button.dataset.postgameDuel, height: Math.round(rect.height),
+        inPanel: rect.left >= panelRect.left - 1 && rect.right <= panelRect.right + 1 };
+    });
+    return { buttons, overflow: document.documentElement.scrollWidth > innerWidth + 1,
+      panelOverflow: panel.scrollWidth > panel.clientWidth + 1 };
+  })()`);
+  check('手机接受与拒绝约战按钮均达到 44px 且无横向溢出', incomingDuelLayout.buttons.length === 2
+    && incomingDuelLayout.buttons.every(button => button.height >= 44 && button.inPanel)
+    && !incomingDuelLayout.overflow && !incomingDuelLayout.panelOverflow,
+    JSON.stringify(incomingDuelLayout));
+  await mobile.eval("document.querySelector('#gameover-social-list [data-postgame-duel=accept]').click();");
+  await until(async () => await desktop.eval("gameState==='PLAYING'") && await mobile.eval("gameState==='PLAYING'"), '赛后约战双方开局');
+  const nextDuel = await desktop.eval(`({ roomId, gameType: currentGameType, privateRoom: currentRoomPrivate })`);
+  const mobileDuelRoom = await mobile.eval('roomId');
+  check('接受约战后双方进入不同于结算房的新私房', nextDuel.roomId !== settlementRoom
+    && nextDuel.roomId === mobileDuelRoom && nextDuel.privateRoom === true,
+    JSON.stringify({ oldRoom: settlementRoom, desktop: nextDuel, mobileRoom: mobileDuelRoom }));
+  await desktop.eval("send({type:'SURRENDER'});");
+  await until(async () => await desktop.eval("gameState==='OVER'") && await mobile.eval("gameState==='OVER'"), '约战新局结算');
+
   await desktop.eval("document.querySelector('#gameover-overlay .btn-review').click();");
   await until(() => desktop.eval("document.getElementById('restart-bar').style.display==='flex'"), '底部操作条');
   check('底部操作条同样隐藏匹配入口', await desktop.eval(
@@ -201,9 +282,9 @@ try {
   const publicRoom = await desktop.eval('roomId');
   await mobile.eval("selectedGameType='GOMOKU';document.getElementById('join-code').value="
     + JSON.stringify(publicRoom.replace(/^ROOM-/, '')) + ';joinByCode();');
-  await until(() => desktop.eval("gameState==='PLAYING'") && mobile.eval("gameState==='PLAYING'"), '公开房开局');
+  await until(async () => await desktop.eval("gameState==='PLAYING'") && await mobile.eval("gameState==='PLAYING'"), '公开房开局');
   await mobile.eval("send({type:'SURRENDER'});");
-  await until(() => desktop.eval("gameState==='OVER'") && mobile.eval("gameState==='OVER'"), '公开房结算');
+  await until(async () => await desktop.eval("gameState==='OVER'") && await mobile.eval("gameState==='OVER'"), '公开房结算');
   await until(() => desktop.eval("document.getElementById('gameover-overlay').classList.contains('show')"),
     '公开房结算浮层');
 
@@ -248,6 +329,30 @@ try {
   check('手机按钮达到 44px 触控高度', mobileState.buttons.length >= 4
     && mobileState.buttons.every(b => b.height >= 44), JSON.stringify(mobileState.buttons));
   await mobile.screenshot('settlement-mobile');
+  const socialMobile = await mobile.eval(`(() => {
+    const panel = document.getElementById('gameover-social');
+    const row = panel.querySelector('.gameover-social-row');
+    const actions = Array.from(row?.querySelectorAll('.gameover-social-action') || []);
+    const panelRect = panel.getBoundingClientRect();
+    const rowRect = row?.getBoundingClientRect();
+    const actionRects = actions.map(action => action.getBoundingClientRect());
+    return {
+      visible: !panel.hidden,
+      pageOverflow: document.documentElement.scrollWidth > innerWidth + 1,
+      panelOverflow: panel.scrollWidth > panel.clientWidth + 1,
+      panelInViewport: panelRect.left >= 0 && panelRect.right <= innerWidth + 1,
+      rowInPanel: !!rowRect && rowRect.left >= panelRect.left - 1 && rowRect.right <= panelRect.right + 1,
+      actionHeights: actionRects.map(rect => Math.round(rect.height)),
+      actionsInPanel: actionRects.every(rect => rect.left >= panelRect.left - 1 && rect.right <= panelRect.right + 1),
+      panelRight: panelRect.right
+    };
+  })()`);
+  check('手机赛后社交卡可见且无横向溢出', socialMobile.visible && !socialMobile.pageOverflow
+    && !socialMobile.panelOverflow && socialMobile.panelInViewport && socialMobile.rowInPanel,
+    JSON.stringify(socialMobile));
+  check('手机赛后社交与约战按钮均达到 44px 且位于卡片内', socialMobile.actionHeights.length >= 2
+    && socialMobile.actionHeights.every(height => height >= 44) && socialMobile.actionsInPanel,
+    JSON.stringify(socialMobile));
 
   // 真点一次「匹配下一局」：离开结算房并进入公开匹配。
   await desktop.eval("document.getElementById('gameover-nextmatch').click();");
@@ -288,8 +393,8 @@ try {
   // 离场收尾：双方都回到大厅，测试房间不再残留。
   await desktop.eval("leaveRoom();");
   await mobile.eval("leaveRoom();");
-  await until(() => desktop.eval("gameState === 'LOBBY'")
-    && mobile.eval("gameState === 'LOBBY'"), '双方离场');
+  await until(async () => await desktop.eval("gameState === 'LOBBY'")
+    && await mobile.eval("gameState === 'LOBBY'"), '双方离场');
 
   const errors = pages.flatMap(page => page.errors);
   check('双方页面无脚本异常或控制台错误', errors.length === 0, JSON.stringify(errors));

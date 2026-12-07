@@ -1,0 +1,254 @@
+/* Waiting-room lifecycle and invitations. Server room data owns seat counts. */
+let matchWaitStartedAt = 0;
+let matchWaitTimer = null;
+let matchTimeoutTimer = null;
+let matchWaitRoomId = null;
+let matchRosterRoomId = null;
+let matchAiFill = null;
+let matchWaitPrompt = null;
+let roomInviteContext = null;
+
+function waitingConnectionReady() {
+  return !!ws && ws.readyState === WebSocket.OPEN;
+}
+
+function sameWaitingRoom(context) {
+  return context && gameState === 'WAITING' && myId !== 'SPECTATOR'
+    && roomId === context.roomId && ws === context.socket && waitingConnectionReady();
+}
+
+function startMatchWait() {
+  if (gameState !== 'WAITING' || myId === 'SPECTATOR' || !roomId) {
+    stopMatchWait(true);
+    return;
+  }
+  if (matchWaitRoomId !== roomId) {
+    stopMatchWait(true);
+    matchWaitRoomId = roomId;
+    matchWaitStartedAt = Date.now();
+  }
+  document.getElementById('match-helper').style.display = '';
+  renderMatchWait();
+  if (!matchWaitTimer) matchWaitTimer = setInterval(renderMatchWait, 1000);
+  loadMatchOverview();
+  if (matchRoomIsPublic && !matchTimeoutTimer && Date.now() - matchWaitStartedAt < 20000) {
+    const context = { roomId, socket: ws };
+    matchTimeoutTimer = setTimeout(function () {
+      matchTimeoutTimer = null;
+      if (!sameWaitingRoom(context) || matchAiFill || roomInviteContext
+          || document.getElementById('confirm-dialog').classList.contains('show')) return;
+      const prompt = '暂时没有匹配到其他玩家，是否补入电脑立即开局？';
+      matchWaitPrompt = prompt;
+      showConfirm(prompt, function () {
+        matchWaitPrompt = null;
+        if (sameWaitingRoom(context)) fillSeatsWithAI();
+      });
+    }, Math.max(0, 20000 - (Date.now() - matchWaitStartedAt)));
+  }
+}
+
+function cancelWaitingActions() {
+  if (matchAiFill) clearTimeout(matchAiFill.timer);
+  matchAiFill = null;
+  closeRoomInvite();
+  if (matchWaitPrompt && document.getElementById('confirm-msg').textContent === matchWaitPrompt) {
+    document.getElementById('confirm-cancel').click();
+  }
+  matchWaitPrompt = null;
+  updateWaitingButtons();
+}
+
+function stopMatchWait(hide) {
+  clearInterval(matchWaitTimer);
+  clearTimeout(matchTimeoutTimer);
+  matchWaitTimer = matchTimeoutTimer = null;
+  matchWaitStartedAt = 0;
+  matchWaitRoomId = matchRosterRoomId = null;
+  cancelWaitingActions();
+  if (hide) document.getElementById('match-helper').style.display = 'none';
+  document.getElementById('invite-btn').style.display = 'none';
+}
+
+function syncWaitingRoom(sourceRoomId) {
+  if (gameState !== 'WAITING' || myId === 'SPECTATOR' || sourceRoomId !== roomId) return;
+  matchRosterRoomId = sourceRoomId;
+  renderMatchWait();
+  continueAiFill();
+}
+
+function updateWaitingButtons() {
+  const ready = gameState === 'WAITING' && myId !== 'SPECTATOR' && waitingConnectionReady();
+  const fill = document.getElementById('match-fill-ai');
+  fill.disabled = !ready || matchRosterRoomId !== roomId || !!matchAiFill;
+  fill.textContent = matchAiFill ? '正在确认电脑入座…' : '补齐电脑开局';
+  fill.setAttribute('aria-busy', String(!!matchAiFill));
+  document.querySelectorAll('[data-room-invite]').forEach(button => { button.disabled = !ready; });
+}
+
+function renderMatchWait() {
+  if (gameState !== 'WAITING' || myId === 'SPECTATOR' || roomId !== matchWaitRoomId) {
+    stopMatchWait(true);
+    return;
+  }
+  if (!waitingConnectionReady() && (matchAiFill || roomInviteContext)) cancelWaitingActions();
+  const elapsed = Math.max(0, Math.floor((Date.now() - matchWaitStartedAt) / 1000));
+  document.getElementById('match-elapsed').textContent = (matchRoomIsPublic ? '公开匹配' : '好友房')
+    + ' · 已等待 ' + Math.floor(elapsed / 60) + ':' + String(elapsed % 60).padStart(2, '0');
+  const count = Object.keys(players).length;
+  document.getElementById('match-summary').textContent = (GameModules[currentGameType]?.name || currentGameType)
+    + (matchRosterRoomId === roomId ? ' · 已入座 ' + count + '/' + targetPlayers + ' · 满员自动开局' : ' · 正在同步座位…');
+  document.getElementById('invite-btn').style.display = '';
+  updateWaitingButtons();
+  renderMatchWaitHint();
+  refreshRoomInvite();
+}
+
+function renderMatchWaitHint() {
+  const hint = document.getElementById('match-hint');
+  if (!hint || gameState !== 'WAITING') return;
+  if (!waitingConnectionReady()) {
+    hint.textContent = '连接已断开，正在恢复房间；恢复后可继续邀请或补电脑。';
+    return;
+  }
+  if (!matchRoomIsPublic) {
+    hint.textContent = '仅凭房号或链接加入 · 邀请好友，或补齐空座立即开局。';
+    return;
+  }
+  const game = latestMatchOverview?.games?.find(item => item.gameType === currentGameType);
+  if (!game) { hint.textContent = '正在寻找同玩法的在线玩家…'; return; }
+  const others = Math.max(0, (game.waitingPlayers || 0) - 1);
+  hint.textContent = others > 0 ? '还有 ' + others + ' 人等待本玩法（含本房玩家）· 满员后自动开局。'
+    : '暂时没有别人在等这个玩法 · 邀请好友，或补齐电脑立即开局。';
+}
+
+function finishAiFill(message) {
+  if (matchAiFill) clearTimeout(matchAiFill.timer);
+  matchAiFill = null;
+  updateWaitingButtons();
+  if (message) setStatusMsg(message, 'waiting');
+}
+
+function continueAiFill() {
+  const pending = matchAiFill;
+  if (!pending) return;
+  if (!sameWaitingRoom(pending)) { finishAiFill(); return; }
+  const count = Object.keys(players).length;
+  if (count < pending.expectedCount) return; // Wait for authoritative ROOM_INFO, never guess an acknowledgement.
+  clearTimeout(pending.timer);
+  if (count >= targetPlayers || pending.remaining <= 0) { finishAiFill(); return; }
+  pending.expectedCount = count + 1;
+  pending.remaining--;
+  pending.timer = setTimeout(function () {
+    if (matchAiFill !== pending) return;
+    const stillHere = sameWaitingRoom(pending);
+    finishAiFill(stillHere ? '未确认电脑入座，已停止补位；请检查座位后重试。' : null);
+  }, 6000);
+  send({ type: 'ADD_AI', roomId: pending.roomId, data: '4' });
+}
+
+function fillSeatsWithAI() {
+  if (matchAiFill || !sameWaitingRoom({ roomId, socket: ws }) || matchRosterRoomId !== roomId) return;
+  const count = Object.keys(players).length;
+  const empty = Math.max(0, targetPlayers - count);
+  if (!empty) return;
+  matchAiFill = { roomId, socket: ws, remaining: empty, expectedCount: count, timer: null };
+  setStatusMsg('正在补齐空座，每个电脑入座后继续…', 'waiting');
+  updateWaitingButtons();
+  continueAiFill();
+}
+
+function refreshRoomInvite() {
+  if (!roomInviteContext) return;
+  if (!sameWaitingRoom(roomInviteContext)) { closeRoomInvite(); return; }
+  document.getElementById('room-invite-detail').textContent = (matchRoomIsPublic ? '公开匹配房' : '好友私人房')
+    + ' · 已入座 ' + Object.keys(players).length + '/' + targetPlayers + ' · 满员自动开局';
+}
+
+function openRoomInvite() {
+  if (!sameWaitingRoom({ roomId, socket: ws })) return;
+  closeRoomInvite();
+  const code = roomId.replace(/^ROOM-/, '');
+  const name = GameModules[currentGameType]?.name || currentGameType;
+  const url = new URL(location.pathname, location.origin);
+  url.searchParams.set('room', code);
+  url.searchParams.set('game', currentGameType);
+  roomInviteContext = { roomId, socket: ws, code, name, url: url.href, busy: false };
+  document.getElementById('room-invite-title').textContent = '邀请好友玩' + name;
+  document.getElementById('room-invite-code').value = code;
+  document.getElementById('room-invite-link').value = url.href;
+  document.getElementById('room-invite-status').textContent = '把链接发给好友，进入大厅后会自动加入此房。';
+  document.getElementById('room-invite-share').hidden = typeof navigator.share !== 'function';
+  updateRoomInviteButtons(false);
+  refreshRoomInvite();
+  document.getElementById('room-invite-dialog').showModal();
+}
+
+function closeRoomInvite() {
+  roomInviteContext = null;
+  const dialog = document.getElementById('room-invite-dialog');
+  if (dialog.open) dialog.close();
+}
+
+function updateRoomInviteButtons(busy) {
+  for (const id of ['room-invite-copy', 'room-invite-share']) document.getElementById(id).disabled = busy;
+  document.getElementById('room-invite-copy').textContent = busy ? '正在处理…' : '复制邀请';
+}
+
+async function copyInvite() {
+  const context = roomInviteContext;
+  if (!context || context.busy || !sameWaitingRoom(context)) return;
+  context.busy = true;
+  updateRoomInviteButtons(true);
+  const text = '来玩' + context.name + '！房间号 ' + context.code + '\n' + context.url;
+  let copied = false, timeout;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await Promise.race([navigator.clipboard.writeText(text), new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('clipboard timeout')), 6000);
+      })]);
+      copied = true;
+    }
+  } catch (_) { /* A blocked clipboard must leave a manual, selectable alternative. */ }
+  finally { clearTimeout(timeout); }
+  if (roomInviteContext !== context || !sameWaitingRoom(context)) return;
+  if (!copied) copied = fallbackCopy(text);
+  context.busy = false;
+  updateRoomInviteButtons(false);
+  document.getElementById('room-invite-status').textContent = copied
+    ? '邀请已复制，发给好友即可。房间满员后会自动开局。'
+    : '未能自动复制。请点选下方房号或链接，长按或使用 Ctrl+C 手动复制。';
+}
+
+async function shareRoomInvite() {
+  const context = roomInviteContext;
+  if (!context || context.busy || !sameWaitingRoom(context) || typeof navigator.share !== 'function') return;
+  context.busy = true;
+  updateRoomInviteButtons(true);
+  let message;
+  try {
+    await navigator.share({ title: '邀请好友玩' + context.name, text: '房间号 ' + context.code + '，满员自动开局。', url: context.url });
+    message = '已打开系统分享，请在目标应用确认发送。';
+  } catch (error) {
+    message = error?.name === 'AbortError' ? '已取消分享，可继续复制邀请或手动转发链接。'
+      : '无法打开系统分享，请复制邀请或手动转发链接。';
+  }
+  if (roomInviteContext !== context || !sameWaitingRoom(context)) return;
+  context.busy = false;
+  updateRoomInviteButtons(false);
+  document.getElementById('room-invite-status').textContent = message;
+}
+
+document.getElementById('room-invite-dialog').addEventListener('close', function () {
+  if (!this.open) roomInviteContext = null;
+});
+document.getElementById('room-invite-dialog').addEventListener('keydown', function (event) {
+  if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
+  const controls = [...this.querySelectorAll('button:not(:disabled), input')]
+    .filter(element => element.getClientRects().length);
+  const first = controls[0], last = controls[controls.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault(); last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault(); first.focus();
+  }
+});

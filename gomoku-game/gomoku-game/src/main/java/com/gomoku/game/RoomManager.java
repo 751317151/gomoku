@@ -5,16 +5,20 @@ import com.gomoku.model.GameMessage;
 import com.gomoku.model.Player;
 import com.google.gson.Gson;
 import io.netty.channel.Channel;
+import io.netty.channel.ChannelFutureListener;
+import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import io.micrometer.core.instrument.MeterRegistry;
 
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
@@ -29,7 +33,8 @@ public class RoomManager {
 
     private static final Logger logger = LoggerFactory.getLogger(RoomManager.class);
     private static final Gson gson = new Gson();
-    private static final int MAX_CONNECTIONS_PER_IP = 16;
+    /** 同一公网地址的默认并发连接上限；部署到共享 NAT 时可通过 netty.max-connections-per-ip 调整。 */
+    private int maxConnectionsPerIp = 16;
     private static final long ROOM_IDLE_TIMEOUT_MS = TimeUnit.MINUTES.toMillis(5);
     /** 断线会话保留时长（超时后清理 playerId/session 映射并踢出房间） */
     private static final long SESSION_TTL_MS = TimeUnit.MINUTES.toMillis(10);
@@ -127,11 +132,21 @@ public class RoomManager {
      */
     public boolean checkIpLimit(String ip) {
         int count = ipConnectionCount.merge(ip, 1, Integer::sum);
-        if (count > MAX_CONNECTIONS_PER_IP) {
+        if (count > maxConnectionsPerIp) {
             ipConnectionCount.merge(ip, -1, Integer::sum);
             return false;
         }
         return true;
+    }
+
+    /** 允许共享公网出口的部署按实际 NAT 规模调整，而不必改代码重编译。 */
+    @Value("${netty.max-connections-per-ip:16}")
+    public void setMaxConnectionsPerIp(int maxConnectionsPerIp) {
+        this.maxConnectionsPerIp = Math.max(1, maxConnectionsPerIp);
+    }
+
+    public int getMaxConnectionsPerIp() {
+        return maxConnectionsPerIp;
     }
 
     /**
@@ -210,6 +225,12 @@ public class RoomManager {
         return true;
     }
 
+    /** 已绑定身份的连接必须继续持有有效凭证；无身份的旧协议连接仍可使用。 */
+    public synchronized boolean isConnectionAuthorized(Channel conn, Function<String, String> resolveIdentity) {
+        String identityId = identityByConn.get(conn);
+        return identityId == null || identityId.equals(resolveIdentity.apply(tokenByConn.get(conn)));
+    }
+
     /**
      * 凭证轮换或撤销后，把旧 token 绑定的活动连接迁移到新身份 ID。
      *
@@ -241,8 +262,8 @@ public class RoomManager {
             Channel conn = entry.getKey();
             GameMessage out = new GameMessage(GameMessage.Type.ERROR);
             out.setMessage(message);
-            Player.sendMessageTo(conn, gson.toJson(out));
-            conn.close();
+            out.setData("SESSION_REVOKED");
+            sendAndClose(conn, out);
             count++;
         }
         return count;
@@ -263,11 +284,19 @@ public class RoomManager {
             Channel conn = entry.getKey();
             GameMessage out = new GameMessage(GameMessage.Type.ERROR);
             out.setMessage(message);
-            Player.sendMessageTo(conn, gson.toJson(out));
-            conn.close();
+            out.setData("SESSION_REVOKED");
+            sendAndClose(conn, out);
             count++;
         }
         return count;
+    }
+
+    private void sendAndClose(Channel conn, GameMessage message) {
+        String json = gson.toJson(message);
+        conn.eventLoop().execute(() -> {
+            if (conn.isActive()) conn.writeAndFlush(new TextWebSocketFrame(json))
+                    .addListener(ChannelFutureListener.CLOSE);
+        });
     }
 
     /** 该身份当前是否在线（连接级判定，大厅绑定即在线）——私聊可达性检查用 */
@@ -364,7 +393,14 @@ public class RoomManager {
 
     public List<Map<String, Object>> getLeaderboard(String gameTypeName, int topN) {
         GameType type = GameType.fromString(gameTypeName);
-        return eloService.getLeaderboard(type, topN);
+        List<Map<String, Object>> rows = eloService.getLeaderboard(type, topN);
+        for (Map<String, Object> row : rows) {
+            // 内部身份键只用于补公开好友码，绝不直接出现在排行榜响应里。
+            Object identity = row.remove("_identity");
+            if (friends == null || identity == null) continue;
+            try { row.put("code", friends.friendCodeOf(String.valueOf(identity))); } catch (RuntimeException ignored) {}
+        }
+        return rows;
     }
 
     public synchronized GameRoom joinGame(Channel conn, String playerName, String targetRoomId, GameType gameType) {
@@ -605,9 +641,13 @@ public class RoomManager {
         return startPrivateRoster(roster, type, "PARTY");
     }
 
-    /** 发约战只检查大厅状态，不建房、不占座，也不释放断线保留席位。 */
+    /**
+     * 发约战只检查大厅状态，不建房、不占座，也不释放断线保留席位。
+     * 例外：双方仍停留在同一间已结算双人房时允许发起，赛后社交卡才能一键约战；
+     * 真正释放旧席位发生在接受邀请时，邀请阶段不改任何房间状态。
+     */
     public synchronized void validateDuelPlayers(String fromId, String toId, Predicate<String> banned) {
-        validateDuelRoster(fromId, toId, banned);
+        validateDuelRoster(fromId, toId, banned, false);
     }
 
     /** 接受约战时在房间生命周期锁内重验双方，随后一次入座并直接 GAME_START。 */
@@ -615,14 +655,18 @@ public class RoomManager {
         if (type == null || type.getMinPlayers() > 2 || type.getMaxPlayers() < 2) {
             throw new DuelService.DuelException("INVALID", "该玩法不支持双人约战");
         }
-        return startPrivateRoster(validateDuelRoster(fromId, toId, banned), type, "DUEL");
+        return startPrivateRoster(validateDuelRoster(fromId, toId, banned, true), type, "DUEL");
     }
 
-    private LobbyRoster validateDuelRoster(String fromId, String toId, Predicate<String> banned) {
+    private LobbyRoster validateDuelRoster(String fromId, String toId, Predicate<String> banned,
+                                            boolean releasingSettlement) {
         if (fromId == null || toId == null || fromId.equals(toId)) {
             throw new DuelService.DuelException("INVALID", "约战双方身份无效");
         }
-        return validateLobbyRoster(List.of(fromId, toId), banned, DuelService.DuelException::new);
+        LobbyRoster roster = validateLobbyRoster(List.of(fromId, toId), banned,
+                DuelService.DuelException::new, true);
+        if (!releasingSettlement) roster.staleSeats.clear();
+        return roster;
     }
 
     private static final class LobbyRoster {
@@ -640,6 +684,16 @@ public class RoomManager {
     /** 组队与约战共享在线、单连接、封禁和活跃席位校验；这里无状态写入。 */
     private LobbyRoster validateLobbyRoster(List<String> members, Predicate<String> banned,
             BiFunction<String, String, ? extends RuntimeException> failure) {
+        return validateLobbyRoster(members, banned, failure, false);
+    }
+
+    /**
+     * @param allowFinishedDuelSeats 约战校验允许识别“双方仍在同一 FINISHED 双人房”；发邀请时
+     *                               随后清除待释放名单，接受时才释放。进行中、观战、多人房一律拒绝。
+     */
+    private LobbyRoster validateLobbyRoster(List<String> members, Predicate<String> banned,
+            BiFunction<String, String, ? extends RuntimeException> failure,
+            boolean allowFinishedDuelSeats) {
         Set<String> memberIds = new HashSet<>(members);
         Map<String, Channel> channels = new HashMap<>();
         for (Map.Entry<Channel, String> entry : identityByConn.entrySet()) {
@@ -659,13 +713,37 @@ public class RoomManager {
         // - 已断线（60 秒重连宽限期内）：玩家已经用新连接回到大厅并发起组队，
         //   这里顺手释放旧席位，否则「网络抖一下」就会卡住整队开局。
         List<Player> staleSeats = new ArrayList<>();
+        GameRoom finishedRoom = null;
         for (Player player : playerById.values()) {
             if (!memberIds.contains(player.getIdentityId())) continue;
             GameRoom occupied = getRoomByPlayer(player);
             if (occupied == null) continue;
-            if (player.isConnected()) throw failure.apply("CONFLICT",
-                    unavailableName(player.getIdentityId()) + "仍在房间中，请先返回大厅");
+            if (player.isConnected()) {
+                if (!allowFinishedDuelSeats) throw failure.apply("CONFLICT",
+                        unavailableName(player.getIdentityId()) + "仍在房间中，请先返回大厅");
+                // 约战接受只允许双方共同停留的同一间已结算双人房；不能跨房、多人房或观战强拉。
+                if (occupied.getState() != GameRoom.State.FINISHED
+                        || occupied.getTargetPlayers() != 2
+                        || !occupied.getPlayers().contains(player)
+                        || occupied.getSpectators().contains(player)) {
+                    throw failure.apply("CONFLICT",
+                            unavailableName(player.getIdentityId()) + "仍在房间中，请先返回大厅");
+                }
+                if (finishedRoom == null) finishedRoom = occupied;
+                else if (finishedRoom != occupied) {
+                    throw failure.apply("CONFLICT", "双方不在同一间结算房，请先返回大厅再约战");
+                }
+                staleSeats.add(player);
+                continue;
+            }
             staleSeats.add(player);
+        }
+        if (allowFinishedDuelSeats && finishedRoom != null) {
+            for (String id : members) {
+                boolean seated = finishedRoom.getPlayers().stream()
+                        .anyMatch(p -> id.equals(p.getIdentityId()));
+                if (!seated) throw failure.apply("CONFLICT", "双方不在同一间结算房，请先返回大厅再约战");
+            }
         }
         for (String id : members) {
             if (!channels.get(id).isActive()) throw failure.apply("CONFLICT", unavailableName(id) + "不在线");
@@ -731,6 +809,7 @@ public class RoomManager {
         room.setEloService(eloService);
         room.setRecordService(recordService);
         if (seasonService != null) room.setSeasonService(seasonService);
+        if (friends != null) room.setFriendService(friends);
         if (parties != null) room.setPartyService(parties);
         if (events != null) room.setEventService(events);
         room.setRoomManager(this);
@@ -773,11 +852,18 @@ public class RoomManager {
      * @param aiDeck AI 使用的套牌名（null = 默认均衡）
      */
     public synchronized GameRoom addAI(Channel conn, int difficulty, String aiDeck) {
+        return addAI(conn, difficulty, aiDeck, null);
+    }
+
+    /** expectedRoomId binds delayed waiting-room requests to their original room. */
+    public synchronized GameRoom addAI(Channel conn, int difficulty, String aiDeck, String expectedRoomId) {
         Player player = playerByConn.get(conn);
         if (player == null) return null;
 
         GameRoom room = getRoomByPlayer(player);
-        if (room != null && !room.isFull()) {
+        if (room != null && room.getPlayers().contains(player)
+                && room.getState() == GameRoom.State.WAITING && !room.isFull()
+                && (expectedRoomId == null || expectedRoomId.equals(room.getRoomId()))) {
             room.addAI(difficulty, aiDeck);
             markAiIfNeeded(room, "QUICK");
             broadcastRoomsList();
@@ -794,11 +880,18 @@ public class RoomManager {
      * 断线重连：根据 sessionId 恢复席位（连接断开后会话保留 SESSION_TTL_MS）
      */
     public synchronized GameRoom reconnect(Channel conn, String sessionId) {
+        return reconnect(conn, sessionId, null, null);
+    }
+
+    /** 持久身份的席位需要由调用方解析过的有效凭证；sessionId 只负责定位席位。 */
+    public synchronized GameRoom reconnect(Channel conn, String sessionId, String identityId, String token) {
         String playerId = sessionToPlayer.get(sessionId);
         if (playerId == null) return null;
 
         Player oldPlayer = playerById.get(playerId);
         if (oldPlayer == null) return null;
+        if (oldPlayer.getIdentityId() != null
+                && (token == null || !oldPlayer.getIdentityId().equals(identityId))) return null;
 
         String roomId = playerRoom.get(playerId);
         if (roomId == null) return null;
@@ -829,6 +922,7 @@ public class RoomManager {
         // 重连后新连接接管该身份的大厅在线状态（旧连接随后关闭，不会触发下线边缘）
         if (newPlayer.getIdentityId() != null) {
             identityByConn.put(conn, newPlayer.getIdentityId());
+            tokenByConn.put(conn, token);
         }
         // 切换后旧连接不再能行动，也不继续接收房间消息。
         if (oldPlayer.getConnection() != null) oldPlayer.getConnection().close();
@@ -984,28 +1078,16 @@ public class RoomManager {
     }
 
     private GameRoom findWaitingRoom(GameType gameType, int targetPlayers) {
-        for (GameRoom room : rooms.values()) {
-            // 匹配只选完全可用的公开等待房，终局后剩下人的房间不再参与匹配
-            if (room.getGameType() != gameType
-                    || room.getTargetPlayers() != targetPlayers
-                    || !room.isAvailableForMatching()) {
-                continue;
-            }
-            // 只匹配「还坐着人且在线」的等待房间。
-            // 掉线玩家仍有 60s 重连宽限，这期间座位必须给他留着；
-            // 若此时把新人匹配进来，座位被占，原玩家重连回来就无处可坐，
-            // 宽限期也就失去意义了。这类房间由 cleanupIdleRooms 之后回收。
-            //
-            // AI 座位没有连接，不能按掉线处理：之前把「补了一部分电脑」的多人等待房
-            // 误判成幽灵房，导致这类房间永远匹配不到真人。电脑占的是座位，不是人。
-            if (hasDisconnectedHuman(room)) continue;
-            return room;
-        }
-        return null;
-    }
-
-    private static boolean hasDisconnectedHuman(GameRoom room) {
-        return room.getPlayers().stream().anyMatch(p -> !p.isAi() && !p.isConnected());
+        // 可用性会排除断线宽限中的真人席位；AI 占座不阻止其他真人补位。
+        // 多个房间兼容时先补最久未活动的等待房，避免 ConcurrentHashMap 遍历顺序
+        // 让较新的房间反复被填满、老玩家持续等待。房号作稳定的同时间排序键。
+        return rooms.values().stream()
+                .filter(room -> room.getGameType() == gameType
+                        && room.getTargetPlayers() == targetPlayers
+                        && room.isAvailableForMatching())
+                .min(Comparator.comparingLong(GameRoom::getLastActivityTime)
+                        .thenComparing(GameRoom::getRoomId))
+                .orElse(null);
     }
 
     private static int connectedHumanCount(GameRoom room) {

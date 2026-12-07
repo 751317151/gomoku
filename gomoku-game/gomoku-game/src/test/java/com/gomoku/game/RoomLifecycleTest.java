@@ -52,6 +52,21 @@ class RoomLifecycleTest {
         EmbeddedChannel channel = new EmbeddedChannel(); channels.add(channel); return channel;
     }
 
+    @Test void ipConnectionLimitCanBeRaisedForSharedNatWithoutChangingDefaultGuard() {
+        assertEquals(16, manager.getMaxConnectionsPerIp());
+        manager.setMaxConnectionsPerIp(2);
+        assertEquals(2, manager.getMaxConnectionsPerIp());
+        assertTrue(manager.checkIpLimit("198.51.100.10"));
+        assertTrue(manager.checkIpLimit("198.51.100.10"));
+        assertFalse(manager.checkIpLimit("198.51.100.10"));
+        manager.releaseIp("198.51.100.10");
+        assertTrue(manager.checkIpLimit("198.51.100.10"), "释放连接后应立即允许共享出口的新连接");
+        manager.releaseIp("198.51.100.10");
+        manager.releaseIp("198.51.100.10");
+        manager.setMaxConnectionsPerIp(0);
+        assertEquals(1, manager.getMaxConnectionsPerIp(), "零上限必须钳制为安全的至少 1 个连接");
+    }
+
     private GameRoom create(EmbeddedChannel channel, int count) {
         return manager.joinGame(channel, "玩家", null, GameType.HIGH_CARD, null, null, true, count);
     }
@@ -82,6 +97,57 @@ class RoomLifecycleTest {
         assertSame(secondRoom, manager.getRoomByPlayer(bound));
         assertSame(firstRoom, manager.getRoomByPlayer(owner));
         assertTrue(first.isActive());
+    }
+
+    @Test void roomSnapshotRestoresBoundedChatHistoryForReconnect() {
+        EmbeddedChannel first = channel(), second = channel();
+        GameRoom room = manager.joinGame(first, "甲", null, GameType.GOMOKU, null, null, true);
+        manager.joinGame(second, "乙", room.getRoomId(), GameType.GOMOKU);
+        Player a = manager.getPlayer(first);
+        for (int i = 0; i < 45; i++) {
+            ReflectionTestUtils.setField(a, "lastChatTime", new java.util.concurrent.atomic.AtomicLong(0));
+            room.handleChat(a, "消息-" + i);
+        }
+        GameSyncDto sync = room.buildSyncDataForReconnect(a);
+        List<Map<String, String>> history = sync.getRoomData().getChatHistory();
+        assertNotNull(history);
+        assertEquals(40, history.size());
+        assertEquals("消息-5", history.get(0).get("message"));
+        assertEquals("消息-44", history.get(39).get("message"));
+    }
+
+    @Test void quickMatchPrefersTheOldestCompatibleWaitingRoom() {
+        EmbeddedChannel first = channel();
+        GameRoom oldest = manager.joinGame(first, "先到玩家", null, GameType.GOMOKU, null, null, false);
+        Player disconnected = manager.getPlayer(first);
+        manager.handleDisconnect(first);
+        first.close();
+
+        EmbeddedChannel second = channel();
+        GameRoom newer = manager.joinGame(second, "后到玩家", null, GameType.GOMOKU, null, null, false);
+        assertNotSame(oldest, newer, "掉线宽限中的房间不能被新匹配占用");
+
+        EmbeddedChannel resumed = channel();
+        assertSame(oldest, manager.reconnect(resumed, disconnected.getSessionId()));
+        @SuppressWarnings("unchecked") Map<String, GameRoom> rooms =
+                (Map<String, GameRoom>) ReflectionTestUtils.getField(manager, "rooms");
+        List<GameRoom> iterationOrder = new ArrayList<>();
+        for (GameRoom room : rooms.values()) {
+            if (room.getGameType() == GameType.GOMOKU && room.isAvailableForMatching()) {
+                iterationOrder.add(room);
+            }
+        }
+        assertEquals(2, iterationOrder.size());
+        GameRoom firstByMapOrder = iterationOrder.get(0);
+        GameRoom expectedOldest = iterationOrder.get(1);
+        ReflectionTestUtils.setField(firstByMapOrder, "lastActivityTime", 200L);
+        ReflectionTestUtils.setField(expectedOldest, "lastActivityTime", 100L);
+
+        EmbeddedChannel third = channel();
+        GameRoom matched = manager.joinGame(third, "新加入玩家", null, GameType.GOMOKU, null, null, false);
+        assertSame(expectedOldest, matched, "兼容房间应按等待活跃时间优先，而非哈希遍历顺序");
+        assertEquals(2, matched.getPlayerCount());
+        assertEquals(1, (matched == oldest ? newer : oldest).getPlayerCount());
     }
 
     @Test void spectatorRefreshKeepsOnePublicSeatAndCanBecomePlayer() {
@@ -216,6 +282,25 @@ class RoomLifecycleTest {
         assertEquals("白银", dto.getTier(), "座位信息应携带赛季段位徽章");
     }
 
+    @Test void boundSeatsExposeStablePublicFriendCodesForPostgameSocial() {
+        EmbeddedChannel first = channel(), second = channel();
+        assertTrue(manager.bindIdentity(first, "甲", "identity-a"));
+        assertTrue(manager.bindIdentity(second, "乙", "identity-b"));
+        GameRoom room = manager.joinGame(first, "甲", null, GameType.GOMOKU, null, null, true);
+        manager.joinGame(second, "乙", room.getRoomId(), GameType.GOMOKU);
+
+        List<PlayerInfoDto> seats = room.buildSyncDataForReconnect(manager.getPlayer(first))
+                .getRoomData().getPlayers();
+        assertEquals(2, seats.size());
+        for (PlayerInfoDto seat : seats) {
+            assertTrue(seat.getFriendCode().matches("[A-HJ-NP-Z2-9]{8}"),
+                    "真人座位必须带公开好友码，结算页才能打开赛后社交卡");
+        }
+        assertEquals(seats.get(0).getFriendCode(), room.buildSyncDataForReconnect(manager.getPlayer(first))
+                .getRoomData().getPlayers().get(0).getFriendCode(), "同一身份的好友码必须稳定");
+        assertNotEquals(seats.get(0).getFriendCode(), seats.get(1).getFriendCode());
+    }
+
     @Test void roomDataExposesVisibilityAndAiSeatsForSettlementEntry() {
         EmbeddedChannel human = channel();
         GameRoom room = manager.joinGame(human, "房主", null, GameType.GOMOKU, null, null, true);
@@ -259,6 +344,37 @@ class RoomLifecycleTest {
                 "最后一名真人离开终局房时房间必须被回收");
     }
 
+    @Test void delayedAiRequestCannotFillTheNextRoom() {
+        EmbeddedChannel host = channel();
+        GameRoom old = create(host, 4);
+        manager.leaveRoom(host);
+        GameRoom next = create(host, 4);
+        assertNull(manager.addAI(host, 4, null, old.getRoomId()));
+        assertEquals(1, next.getPlayerCount());
+        assertEquals(GameRoom.State.WAITING, next.getState());
+        assertSame(next, manager.addAI(host, 4, null, next.getRoomId()));
+        assertEquals(2, next.getPlayerCount());
+    }
+
+    @Test void spectatorsCannotFillWaitingSeatsEvenWithTheCorrectRoomId() {
+        EmbeddedChannel host = channel(), viewer = channel();
+        GameRoom room = create(host, 4);
+        assertSame(room, manager.spectateGame(viewer, "观众", room.getRoomId()));
+        assertNull(manager.addAI(viewer, 4, null, room.getRoomId()));
+        assertNull(manager.addAI(viewer));
+        assertEquals(1, room.getPlayerCount());
+        assertEquals(GameRoom.State.WAITING, room.getState());
+    }
+
+    @Test void legacySeatedClientsCanStillFillButCannotChangeAStartedRoom() {
+        EmbeddedChannel host = channel();
+        GameRoom room = manager.joinGame(host, "房主", null, GameType.GOMOKU, null, null, true);
+        assertSame(room, manager.addAI(host));
+        assertEquals(GameRoom.State.PLAYING, room.getState());
+        assertNull(manager.addAI(host, 4, null, room.getRoomId()));
+        assertEquals(2, room.getPlayerCount());
+    }
+
     @Test void settlementCarriesMachineReadableFinishReason() {
         EmbeddedChannel first = channel(), second = channel();
         GameRoom room = manager.joinGame(first, "甲", null, GameType.GOMOKU, null, null, true);
@@ -270,5 +386,27 @@ class RoomLifecycleTest {
         assertEquals("SURRENDER", data.get("finishReason").getAsString(),
                 "认输必须在结算数据中可识别，客户端不能据此显示五连原因");
         assertTrue(data.getAsJsonArray("forfeitedPlayerIds").size() >= 1);
+    }
+
+    @Test void playerNamesCannotOverrideFinishReasonForExplicitRoomLeave() {
+        Map<String, String> observedReasons = new LinkedHashMap<>();
+        for (String name : List.of("超时玩家", "认输玩家", "断线玩家")) {
+            EmbeddedChannel leaving = channel(), staying = channel();
+            GameRoom room = manager.joinGame(leaving, name, null, GameType.GOMOKU, null, null, true);
+            manager.joinGame(staying, "继续对局的玩家", room.getRoomId(), GameType.GOMOKU);
+
+            String leavingId = manager.getPlayer(leaving).getId();
+            manager.leaveRoom(leaving);
+
+            GameSyncDto resumed = room.buildSyncDataForReconnect(manager.getPlayer(staying));
+            var over = JsonParser.parseString(resumed.getGameOver().getData()).getAsJsonObject();
+            observedReasons.put(name, over.get("finishReason").getAsString());
+            assertTrue(over.getAsJsonArray("forfeitedPlayerIds").toString().contains(leavingId));
+        }
+
+        Map<String, String> expectedReasons = Map.of(
+                "超时玩家", "LEFT", "认输玩家", "LEFT", "断线玩家", "LEFT");
+        assertEquals(expectedReasons, observedReasons,
+                "machine-readable finish reason comes from the explicit LEAVE action, not player-supplied text");
     }
 }

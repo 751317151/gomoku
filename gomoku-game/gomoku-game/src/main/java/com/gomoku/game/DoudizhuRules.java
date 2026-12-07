@@ -99,19 +99,15 @@ public final class DoudizhuRules {
 
     private static Combo parseStraightPair(int[] counts, int n) {
         if (n < 6 || n % 2 != 0) return null;
-        int pairs = 0, singles = 0, start = -1, end = -1;
+        int pairs = 0, start = -1, end = -1;
         for (int v = 3; v <= 14; v++) {
             if (counts[v] == 2) {
                 if (start < 0) start = v;
                 end = v;
                 pairs++;
-            } else if (counts[v] == 1) singles++;
-            else if (counts[v] > 2) return null;
+            } else if (counts[v] != 0) return null;
         }
         for (int v = 15; v <= 17; v++) if (counts[v] != 0) return null;
-        if (singles > 0) {
-            if (n != pairs * 2 + singles) return null;
-        }
         if (pairs >= 3 && end - start + 1 == pairs) return new Combo(Kind.STRAIGHT_PAIR, end, n);
         return null;
     }
