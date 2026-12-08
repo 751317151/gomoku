@@ -6645,10 +6645,7 @@ function openRecordReplay(id, gameType) {
       // 文字战报没有盘面可看，从 0 手开始等于打开一个空面板。
       // 所以非棋盘玩法直接停在最后一手（看完整战报），用户可以往回拖。
       rmIndex = isHtmlModule ? rmMoves.length : 0;
-      rmPlaying = false;
-      if (rmTimer) { clearInterval(rmTimer); rmTimer = null; }
-      const btn = document.getElementById('rm-play-btn');
-      if (btn) btn.textContent = '▶';
+      stopRecordReplayPlayback();
       document.querySelectorAll('.replay-modal-ctrl button, .replay-modal-ctrl input').forEach(control => {
         control.disabled = completeEmpty;
       });
@@ -6667,9 +6664,18 @@ function openRecordReplay(id, gameType) {
     .catch(() => alert('对局记录加载失败'));
 }
 
-function closeRecordReplay() {
+function stopRecordReplayPlayback() {
   rmPlaying = false;
-  if (rmTimer) { clearInterval(rmTimer); rmTimer = null; }
+  if (rmTimer !== null) { clearInterval(rmTimer); rmTimer = null; }
+  const button = document.getElementById('rm-play-btn');
+  if (button) {
+    button.textContent = '▶';
+    button.setAttribute('aria-label', '播放复盘');
+  }
+}
+
+function closeRecordReplay() {
+  stopRecordReplayPlayback();
   document.getElementById('replay-modal').classList.remove('show');
   rmShareId = null;
   rmReplayEmpty = false;
@@ -6883,39 +6889,49 @@ function rmDraw() {
 }
 
 function rmStep(dir) {
-  rmIndex = Math.max(0, Math.min(rmMoves.length, rmIndex + dir));
-  rmDraw();
+  const step = Number(dir);
+  if (!Number.isFinite(step)) return;
+  rmSeek(rmIndex + Math.trunc(step));
 }
 
 function rmSeek(val) {
-  rmIndex = parseInt(val, 10) || 0;
+  const index = Number(val);
+  if (!document.getElementById('replay-modal')?.classList.contains('show') || !Number.isFinite(index)) return;
+  stopRecordReplayPlayback();
+  rmIndex = Math.max(0, Math.min(rmMoves.length, Math.trunc(index)));
   rmDraw();
 }
 
 function rmTogglePlay() {
-  if (rmReplayEmpty) return;
+  if (!document.getElementById('replay-modal')?.classList.contains('show') || rmReplayEmpty || rmMoves.length === 0) return;
   const btn = document.getElementById('rm-play-btn');
   if (rmPlaying) {
-    rmPlaying = false;
-    if (rmTimer) { clearInterval(rmTimer); rmTimer = null; }
-    if (btn) btn.textContent = '▶';
+    stopRecordReplayPlayback();
     return;
   }
+  stopRecordReplayPlayback();
   if (rmIndex >= rmMoves.length) {
     rmIndex = 0;
     rmDraw();
   }
   rmPlaying = true;
-  if (btn) btn.textContent = '⏸';
-  rmTimer = setInterval(() => {
+  if (btn) {
+    btn.textContent = '⏸';
+    btn.setAttribute('aria-label', '暂停复盘');
+  }
+  const timer = setInterval(() => {
+    // 已排队的旧回调不能推进手动选帧、已关闭或刚换过的记录。
+    if (rmTimer !== timer || !rmPlaying || !document.getElementById('replay-modal')?.classList.contains('show')) return;
     if (rmIndex >= rmMoves.length) {
-      rmTogglePlay();
+      stopRecordReplayPlayback();
       return;
     }
     rmIndex++;
     rmDraw();
     playStoneSound();
+    if (rmIndex >= rmMoves.length) stopRecordReplayPlayback();
   }, RM_SPEED);
+  rmTimer = timer;
 }
 
 // ============================================================

@@ -31,13 +31,15 @@ async function check(label, test) {
 const plain = value => JSON.parse(JSON.stringify(value));
 function prepare(record, { ok = true, missingNodes = false } = {}) {
   const alerts = [], timers = new Map(); let nextTimer = 0;
-  const node = () => ({ style: {}, disabled: false, textContent: '', innerHTML: '', getContext: () => ({}),
-    classList: { shown: false, add() { this.shown = true; }, remove() { this.shown = false; } } });
+  const node = () => ({ style: {}, disabled: false, textContent: '', innerHTML: '', attributes: {}, getContext: () => ({}),
+    setAttribute(name, value) { this.attributes[name] = String(value); },
+    getAttribute(name) { return this.attributes[name] ?? null; },
+    classList: { shown: false, add() { this.shown = true; }, remove() { this.shown = false; }, contains() { return this.shown; } } });
   const nodes = Object.fromEntries(['rm-share', 'rm-title', 'rm-sub', 'rm-canvas', 'rm-rpg-log', 'rm-play-btn', 'rm-slider', 'rm-step-text', 'replay-modal'].map(id => [id, node()]));
   const controls = [node(), nodes['rm-play-btn'], node(), nodes['rm-slider']];
   Object.assign(context, {
     rmMoves: [], rmEffects: [], rmInitialBoard: null, rmTerminalInactiveSides: null, rmGameType: 'GOMOKU',
-    rmPlayerCount: 2, rmShareId: null, rmIndex: 0, rmTimer: null, rmPlaying: false, RM_SPEED: 350,
+    rmPlayerCount: 2, rmShareId: null, rmIndex: 0, rmTimer: null, rmPlaying: false, rmReplayEmpty: false, RM_SPEED: 350,
     document: { getElementById: id => missingNodes && id !== 'replay-modal' ? null : nodes[id], querySelectorAll: () => missingNodes ? [] : controls },
     fetch: async () => ({ ok, json: async () => record }), alert: text => alerts.push(text),
     gameTypeLabel: type => type, formatStamp: () => '2026-12-07',
@@ -160,9 +162,121 @@ await check('Optional replay nodes do not prevent opening an archive', async () 
   const state = prepare(record(), { missingNodes: true }); await open(); assert.deepEqual(state.alerts, []);
   assert.equal(state.nodes['replay-modal'].classList.shown, true); context.rmTogglePlay(); context.closeRecordReplay();
 });
+const transportMoves = [[0, 0, 1], [0, 1, 2], [1, 0, 1]];
+await check('Archive Play and Pause expose matching accessible action names', async () => {
+  const state = prepare(record('GOMOKU', transportMoves)); await open();
+  const button = state.nodes['rm-play-btn'];
+  assert.equal(button.textContent, '▶'); assert.equal(button.getAttribute('aria-label'), '播放复盘');
+  context.rmTogglePlay();
+  assert.equal(button.textContent, '⏸'); assert.equal(button.getAttribute('aria-label'), '暂停复盘');
+  context.rmTogglePlay();
+  assert.equal(button.textContent, '▶'); assert.equal(button.getAttribute('aria-label'), '播放复盘');
+  assert.equal(context.rmPlaying, false); assert.equal(state.timers.size, 0);
+});
+await check('Stepping during playback pauses on the selected frame and ignores its queued tick', async () => {
+  const state = prepare(record('GOMOKU', transportMoves)); await open(); context.rmTogglePlay();
+  const tick = [...state.timers.values()][0]; tick();
+  context.rmStep(1);
+  assert.equal(context.rmIndex, 2); assert.equal(context.rmPlaying, false); assert.equal(state.timers.size, 0);
+  assert.equal(state.nodes['rm-step-text'].textContent, '2/3');
+  assert.equal(draws.at(-1).board[0][1], 2); assert.equal(draws.at(-1).board[1][0], 0);
+  const count = draws.length; tick();
+  assert.equal(context.rmIndex, 2); assert.equal(draws.length, count);
+});
+await check('Seeking during playback pauses on the chosen frame and ignores its queued tick', async () => {
+  const state = prepare(record('GOMOKU', transportMoves)); await open(); context.rmTogglePlay();
+  const tick = [...state.timers.values()][0]; tick(); tick();
+  context.rmSeek('1');
+  assert.equal(context.rmIndex, 1); assert.equal(context.rmPlaying, false); assert.equal(state.timers.size, 0);
+  assert.equal(state.nodes['rm-step-text'].textContent, '1/3');
+  assert.equal(draws.at(-1).board[0][0], 1); assert.equal(draws.at(-1).board[0][1], 0);
+  const count = draws.length; tick();
+  assert.equal(context.rmIndex, 1); assert.equal(draws.length, count);
+});
+await check('Seek clamps to complete history bounds and truncates fractional input', async () => {
+  const state = prepare(record('GOMOKU', transportMoves)); await open();
+  context.rmSeek(99); assert.equal(context.rmIndex, 3); assert.equal(state.nodes['rm-step-text'].textContent, '3/3');
+  context.rmSeek(-2); assert.equal(context.rmIndex, 0); assert.equal(state.nodes['rm-step-text'].textContent, '0/3');
+  context.rmSeek('1.9'); assert.equal(context.rmIndex, 1); assert.equal(state.nodes['rm-step-text'].textContent, '1/3');
+});
+await check('Step accepts numeric strings without concatenation and clamps terminal bounds', async () => {
+  const state = prepare(record('GOMOKU', transportMoves)); await open();
+  context.rmStep('1'); assert.equal(context.rmIndex, 1);
+  context.rmStep('1'); assert.equal(context.rmIndex, 2);
+  context.rmStep(99); assert.equal(context.rmIndex, 3);
+  context.rmStep(-99); assert.equal(context.rmIndex, 0);
+  context.rmStep(1.9); assert.equal(context.rmIndex, 1);
+  assert.equal(state.nodes['rm-step-text'].textContent, '1/3');
+});
+for (const method of ['rmStep', 'rmSeek']) {
+  await check(method + ': invalid numeric input preserves the playing frame and timer', async () => {
+    const state = prepare(record('GOMOKU', transportMoves)); await open(); context.rmTogglePlay();
+    const timer = context.rmTimer, count = draws.length;
+    for (const value of [NaN, Infinity, -Infinity, 'invalid', {}]) {
+      context[method](value);
+      assert.equal(context.rmIndex, 0); assert.equal(context.rmTimer, timer);
+      assert.equal(context.rmPlaying, true); assert.equal(state.timers.size, 1); assert.equal(draws.length, count);
+    }
+  });
+}
+await check('Playback stops on the same tick that draws the terminal frame', async () => {
+  const state = prepare(record('GOMOKU', [[0, 0, 1]])); await open(); context.rmTogglePlay();
+  const tick = [...state.timers.values()][0]; tick();
+  assert.equal(context.rmIndex, 1); assert.equal(state.nodes['rm-step-text'].textContent, '1/1');
+  assert.equal(draws.at(-1).board[0][0], 1); assert.equal(context.rmPlaying, false);
+  assert.equal(state.timers.size, 0); assert.equal(context.rmTimer, null);
+  assert.equal(state.nodes['rm-play-btn'].getAttribute('aria-label'), '播放复盘');
+  const count = draws.length; tick(); assert.equal(context.rmIndex, 1); assert.equal(draws.length, count);
+});
+await check('Play from the terminal frame rewinds to zero and resumes normal playback', async () => {
+  const state = prepare(record('GOMOKU', transportMoves)); await open(); context.rmSeek(3); context.rmTogglePlay();
+  assert.equal(context.rmIndex, 0); assert.equal(state.nodes['rm-step-text'].textContent, '0/3');
+  assert.equal(draws.at(-1).board[0][0], 0); assert.equal(context.rmPlaying, true);
+  const tick = [...state.timers.values()][0]; tick();
+  assert.equal(context.rmIndex, 1); assert.equal(draws.at(-1).board[0][0], 1);
+});
+await check('An old paused timer cannot advance a replacement playback timer', async () => {
+  const state = prepare(record('GOMOKU', transportMoves)); await open(); context.rmTogglePlay();
+  const stale = [...state.timers.values()][0]; context.rmTogglePlay(); context.rmTogglePlay();
+  const activeTimer = context.rmTimer, active = state.timers.get(activeTimer), count = draws.length;
+  stale(); assert.equal(context.rmIndex, 0); assert.equal(context.rmTimer, activeTimer);
+  assert.equal(context.rmPlaying, true); assert.equal(draws.length, count);
+  active(); assert.equal(context.rmIndex, 1);
+});
+await check('Closing resets the play action and prevents closed controls or queued callbacks from drawing', async () => {
+  const state = prepare(record('GOMOKU', transportMoves)); await open(); context.rmTogglePlay();
+  const tick = [...state.timers.values()][0]; context.closeRecordReplay();
+  assert.equal(context.rmPlaying, false); assert.equal(state.timers.size, 0);
+  assert.equal(state.nodes['rm-play-btn'].textContent, '▶');
+  assert.equal(state.nodes['rm-play-btn'].getAttribute('aria-label'), '播放复盘');
+  const index = context.rmIndex, count = draws.length;
+  tick(); context.rmStep(1); context.rmSeek(2); context.rmTogglePlay();
+  assert.equal(context.rmIndex, index); assert.equal(draws.length, count);
+  assert.equal(context.rmPlaying, false); assert.equal(state.timers.size, 0);
+});
+await check('Opening another archive ignores a queued callback from the preceding record', async () => {
+  const state = prepare(record('GOMOKU', transportMoves)); await open(); context.rmTogglePlay();
+  const stale = [...state.timers.values()][0];
+  context.fetch = async () => ({ ok: true, json: async () => record('GOMOKU', [[2, 2, 1], [2, 3, 2]]) });
+  await open('replacement-record');
+  assert.equal(context.rmIndex, 0); assert.equal(context.rmPlaying, false); assert.equal(state.timers.size, 0);
+  assert.equal(state.nodes['rm-play-btn'].getAttribute('aria-label'), '播放复盘');
+  context.rmTogglePlay(); const timer = context.rmTimer, active = state.timers.get(timer), count = draws.length;
+  stale(); assert.equal(context.rmIndex, 0); assert.equal(draws.length, count); assert.equal(context.rmTimer, timer);
+  active(); assert.equal(context.rmIndex, 1); assert.equal(draws.at(-1).board[2][2], 1);
+  assert.equal(draws.at(-1).board[0][0], 0);
+});
+await check('Zero-action archives remain at zero under all transport controls', async () => {
+  const state = prepare(record()); await open();
+  context.rmSeek(100); context.rmStep(1); context.rmTogglePlay();
+  assert.equal(context.rmIndex, 0); assert.equal(state.nodes['rm-step-text'].textContent, '0/0');
+  assert.equal(context.rmPlaying, false); assert.equal(state.timers.size, 0);
+  assert.equal(state.nodes['rm-play-btn'].getAttribute('aria-label'), '播放复盘');
+});
 const captured = await post('Profiler.takePreciseCoverage'); await post('Profiler.stopPreciseCoverage'); session.disconnect();
 const script = captured.result.find(item => item.url === filename);
-const coverage = ['openRecordReplay', 'rmTogglePlay'].map(name => {
+const coverage = ['openRecordReplay', 'rmTogglePlay', 'rmStep', 'rmSeek',
+  ...(typeof context.stopRecordReplayPlayback === 'function' ? ['stopRecordReplayPlayback'] : [])].map(name => {
   const fn = script.functions.find(item => item.functionName === name); const outer = fn.ranges[0]; let covered = 0;
   for (let offset = outer.startOffset; offset < outer.endOffset; offset++) {
     const range = script.functions.flatMap(item => item.ranges).filter(range => range.startOffset <= offset && range.endOffset > offset)

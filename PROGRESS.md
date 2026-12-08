@@ -1,5 +1,15 @@
 # 进度记录
 
+## 2026-12-08：房内与公开存档复盘控制一致性 v172
+
+- 复盘手动定位统一先停止播放：上一步、下一步、原生 Home/End、方向键和滑杆输入都会保留用户选中的帧，不再被旧定时器继续推进。播放到末帧后在同一 tick 停止，按钮恢复为“播放复盘”；从末帧再次播放仍从第 0 帧开始。
+- 新增 stopRecordReplayPlayback() 并在打开、关闭、切换记录和重开时统一调用；播放回调校验 timer 身份，旧房间、旧记录或已关闭弹窗的回调不能覆盖新状态。空记录继续禁用步进、播放、滑杆和速度控件。
+- 公开存档复盘三个图标按钮及进度条补齐 aria-label；房内和存档滑杆的 CSS 触控命中区扩大到 44px，同时保留原生 range 的键盘 Home/End/方向键行为。静态资源版本更新为 ?v=172，Service Worker shell 更新为 gomoku-shell-v104。
+- smoke-record-replay-empty.mjs 绿色回归 **58/58**；覆盖非法/越界 seek、手动暂停、末帧即时停止、关闭/重开/替换记录隔离、旧 timer 回调隔离、动态 aria-label 与零手控件。旧实现同字节红测保留在 target/v172-archive-controls-red/，绿色证据在 target/v172-archive-controls-green/。
+- 完整项目门禁 pwsh scripts/verify-project.ps1 -InProcessTests -SkipDocker 退出 0，日志显示 Project verification passed: cache version 172；Java 全量、脚本语法、codec/玩法库/metadata/手数及回归阶段通过，Docker 按参数跳过。冻结包 target/v172-release-verified.jar，大小 38,225,856 bytes，SHA-256 9595ACF00F7F85F67ACAB72751BFD5283F4806930221002EAD40978C67DF7001；17 份静态资源 source/classes/JAR、188 个应用 class 与基线及 241 份 Java source/test 核对无 mismatch。
+- 真实冻结包浏览器专项 37/37 通过，浏览器/控制台无错误；覆盖真实九手五子棋房内复盘与公开存档复盘、1280/390/320px、44px 滑杆触控、原生键盘、播放生命周期、零手控件、无障碍标签和横向溢出。证据目录 target/v172-replay-controls-browser-green/，脚本 docs/smoke/smoke-ui-replay-controls.mjs SHA-256 64468A66D135B657B3E508B40F83F28D41E27EE997A4688EA893E1A51791AF97；绑定 JAR SHA-256 9595ACF00F7F85F67ACAB72751BFD5283F4806930221002EAD40978C67DF7001。
+- 下一步继续检查其它多人玩法的房内复盘、公开存档、终局视图和重连后的交互一致性；本轮本地验证不代表公网容量、真人理解度或留存改善。
+
 ## 2026-12-08：飞行棋叠子交互与逐枚历史回放 v171
 
 - 修复选中棋子后点击友棋所在合法落点被误当成改选的问题，起飞和普通走子都可叠子；改选、取消、无效点击及缩放坐标另有回归。

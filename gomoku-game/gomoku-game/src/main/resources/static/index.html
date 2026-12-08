@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="棋战大厅">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=171">
+<link rel="stylesheet" href="style.css?v=172">
 </head>
 <body>
 
@@ -472,10 +472,10 @@
       <div class="rm-rpg-log" id="rm-rpg-log" style="display:none"></div>
     </div>
     <div class="replay-modal-ctrl">
-      <button class="btn-outline" onclick="rmStep(-1)">|&lt;</button>
-      <button class="btn-outline" id="rm-play-btn" onclick="rmTogglePlay()">▶</button>
-      <button class="btn-outline" onclick="rmStep(1)">&gt;|</button>
-      <input type="range" id="rm-slider" min="0" max="0" value="0" oninput="rmSeek(this.value)">
+      <button class="btn-outline" aria-label="上一步" onclick="rmStep(-1)">|&lt;</button>
+      <button class="btn-outline" id="rm-play-btn" aria-label="播放复盘" onclick="rmTogglePlay()">▶</button>
+      <button class="btn-outline" aria-label="下一步" onclick="rmStep(1)">&gt;|</button>
+      <input type="range" id="rm-slider" aria-label="复盘进度" min="0" max="0" value="0" oninput="rmSeek(this.value)">
       <span id="rm-step-text" class="replay-modal-step">0/0</span>
     </div>
   </div>
@@ -1050,16 +1050,16 @@
 
 </main>
 
-  <script src="js/games.js?v=171"></script>
-  <script src="js/hidden-info-games.js?v=171"></script>
-  <script src="js/protocol-codec.js?v=171"></script>
-  <script src="js/lobby-games.js?v=171"></script>
-  <script src="js/lobby-leaderboard.js?v=171"></script>
-  <script src="js/lobby-history.js?v=171"></script>
-  <script src="js/room-waiting.js?v=171"></script>
-  <script src="js/high-card.js?v=171"></script>
-  <script src="js/blackjack.js?v=171"></script>
-  <script src="js/account.js?v=171"></script>
-  <script src="app.js?v=171"></script>
+  <script src="js/games.js?v=172"></script>
+  <script src="js/hidden-info-games.js?v=172"></script>
+  <script src="js/protocol-codec.js?v=172"></script>
+  <script src="js/lobby-games.js?v=172"></script>
+  <script src="js/lobby-leaderboard.js?v=172"></script>
+  <script src="js/lobby-history.js?v=172"></script>
+  <script src="js/room-waiting.js?v=172"></script>
+  <script src="js/high-card.js?v=172"></script>
+  <script src="js/blackjack.js?v=172"></script>
+  <script src="js/account.js?v=172"></script>
+  <script src="app.js?v=172"></script>
 </body>
 </html>

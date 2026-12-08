@@ -1354,8 +1354,9 @@
   }
 
   /* ============ 回放控制 ============ */
-  #replay-slider {
-    height: 4px; accent-color: var(--accent);
+  #replay-slider, #rm-slider {
+    /* 保留原生轨道与键盘操作，扩大整条滑杆的触控命中范围。 */
+    height: 44px; accent-color: var(--accent); cursor: pointer;
   }
 
   /* ============ 游戏类型选择（大厅） ============ */
@@ -1898,8 +1899,6 @@
 
   .replay-modal-ctrl input[type=range] {
     flex: 1;
-    height: 4px;
-    accent-color: var(--accent);
   }
 
   .replay-modal-step {

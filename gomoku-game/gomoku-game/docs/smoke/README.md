@@ -1,5 +1,19 @@
 # 端到端冒烟脚本（真实 WebSocket 对局）
 
+## 房内与公开存档复盘控件 v172
+
+应用目录运行 node docs/smoke/smoke-record-replay-empty.mjs，覆盖复盘输入边界、手动定位暂停、末帧即时停止、关闭/重开/替换记录的定时器隔离、动态 aria-label 与零手控件；当前绿色回归 **58/58**，红绿证据分别在 target/v172-archive-controls-red/ 与 target/v172-archive-controls-green/。V8 数字为指定生产函数源码跨度，不代表全项目覆盖率。
+
+打包后运行真实浏览器专项：
+
+~~~powershell
+$env:JAR_PATH='target/v172-release-verified.jar'
+$env:OUT_DIR='target/v172-replay-controls-browser-green'
+node --max-old-space-size=128 docs/smoke/smoke-ui-replay-controls.mjs
+~~~
+
+脚本使用真实九手五子棋，同时检查房内复盘与公开存档复盘在 1280/390/320px 下的滑杆触控、原生 Home/End/方向键、播放/暂停/末帧行为、零手禁用状态、aria-label 和横向溢出。冻结 v172 包通过 37/37，浏览器/控制台无错误；证据目录为 target/v172-replay-controls-browser-green/，脚本 SHA-256 为 64468A66D135B657B3E508B40F83F28D41E27EE997A4688EA893E1A51791AF97，绑定 JAR SHA-256 为 9595ACF00F7F85F67ACAB72751BFD5283F4806930221002EAD40978C67DF7001。本地浏览器验证不代表公网容量或真人留存改善。
+
 ## 飞行棋叠子交互与历史回放 v171
 
 飞行棋生产renderer、历史位置重建和Canvas点击分支共40/40；房间复盘92/92、公开存档45/45。同脚本在冻结v170静态源分别17通过/23失败、91通过/1失败、44通过/1失败，证据 target/v171-final-red/。覆盖起飞叠子、拆子、撞回多个敌子、终点共享、PASS、完整/损坏/缺失快照、反向跳转、末帧退出与实盘view隔离。三项V8源码跨度覆盖均超过99%，不代表全项目或行覆盖率。
