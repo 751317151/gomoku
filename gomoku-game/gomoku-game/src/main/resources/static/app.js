@@ -169,6 +169,9 @@ let replayPlaying = false;
 let replayTimer = null;
 let replaySpeed = 1000;
 let savedBoard = null; // 回放前的棋盘快照
+let savedReplayState = null; // 终局高亮与选择，退出复盘时一并恢复
+let replayAvailable = false; // 明确收到完整数组，[] 也是一局有效棋谱
+let replayTerminalInactiveSides = null;
 const RECONNECT_BASE_DELAY = 500;  // 指数退避基础延迟 500ms
 const RECONNECT_MAX_DELAY = 30000; // 最大延迟 30s
 
@@ -179,6 +182,58 @@ let selectedRecordDeck = '';
 
 // 当前游戏模块
 function mod() { return window.GameModules[currentGameType]; }
+
+function stopReplayPlayback() {
+  replayPlaying = false;
+  if (replayTimer !== null) { clearInterval(replayTimer); replayTimer = null; }
+  const button = document.getElementById('replay-play-btn');
+  if (button) { button.textContent = '▶'; button.setAttribute('aria-label', '播放复盘'); }
+}
+
+/** 新局或权威同步替换整个回放，不把上一局的记录、快照或定时回调带过去。 */
+function resetRoomReplay() {
+  stopReplayPlayback();
+  replayMode = false;
+  replayAvailable = false;
+  replayMoves = [];
+  replayEffects = [];
+  replayInitialBoard = null;
+  replayTerminalInactiveSides = null;
+  replayIndex = 0;
+  savedBoard = null;
+  savedReplayState = null;
+  const bar = document.getElementById('replay-bar');
+  if (bar) bar.style.display = 'none';
+  const entry = document.getElementById('btn-enter-replay');
+  if (entry) { entry.disabled = true; entry.title = '本局棋谱不可用'; }
+}
+
+/** GAME_OVER 总是带历史数组；缺失或损坏时清旧记录，不伪装成零行动局。 */
+function loadRoomReplay(data) {
+  resetRoomReplay();
+  const m = mod(), history = data.moveHistory;
+  if (m.html || !Array.isArray(history)) return;
+  const integerRow = row => Array.isArray(row) && row.length >= 3 && row.every(Number.isSafeInteger);
+  const cell = (row, col) => row >= 0 && row < m.rows && col >= 0 && col < m.cols;
+  if (!history.every(move => integerRow(move) && (currentGameType === 'FLIGHT_CHESS'
+    || (currentGameType === 'GO9' && move[0] === -2 && move[1] === -2) || cell(move[0], move[1])))) return;
+  const effects = data.moveEffects == null ? [] : data.moveEffects;
+  if (!Array.isArray(effects) || !effects.every(turn => turn == null || (Array.isArray(turn) && turn.every(effect =>
+    integerRow(effect) && (cell(effect[0], effect[1]) || (currentGameType === 'REVERSI' && effect[0] === -1)))))) return;
+  if (data.initialBoard != null && (!Array.isArray(data.initialBoard) || data.initialBoard.length !== m.rows
+    || !data.initialBoard.every(row => Array.isArray(row) && row.length === m.cols && row.every(Number.isSafeInteger)))) return;
+  replayMoves = history.map(move => [...move]);
+  replayEffects = effects.map(turn => (turn || []).map(effect => [...effect]));
+  replayInitialBoard = data.initialBoard ? deepCopyBoard(data.initialBoard) : null;
+  const terminalPlayers = Array.isArray(data.view?.players) ? data.view.players : [];
+  replayTerminalInactiveSides = [...new Set(terminalPlayers.filter(player => player &&
+    (currentGameType === 'DOTS_BOXES' ? player.active === false
+      : currentGameType === 'FLIGHT_CHESS' && player.eliminated === true))
+    .map(player => player.side).filter(side => Number.isInteger(side) && side > 0 && side <= targetPlayers))];
+  replayAvailable = true;
+  const entry = document.getElementById('btn-enter-replay');
+  if (entry) { entry.disabled = false; entry.title = ''; }
+}
 
 // 非棋盘玩法（RPG / 卡牌）的战斗状态快照，由服务端 view 字段驱动。
 // 服务端已按观察者视角裁剪过（卡牌只给自己手牌），前端不做权限判断。
@@ -197,11 +252,12 @@ function htmlPanelIds() {
 }
 
 function initGameModule(type) {
+  resetRoomReplay();
+  rpgView = null;
   resetHighCardChoice();
   resetBlackjackAction();
   bombCatChoice = null;
   actionVersion = null;
-  replayInitialBoard = null;
   currentGameType = GameModules[type] ? type : 'GOMOKU';
   canvas.parentElement.classList.toggle('has-blackjack', currentGameType === 'BLACKJACK');
   const m = mod();
@@ -263,14 +319,15 @@ function drawBoard() {
   m.draw(ctx, board, {
     lastMove,
     winLine,
-    myStone,
-    currentTurn,
+    myStone: replayMode ? 0 : myStone,
+    currentTurn: replayMode ? 0 : currentTurn,
     playerCount: targetPlayers,
-    selected: selectedFrom,
+    selected: replayMode ? null : selectedFrom,
     replaying: replayMode,
     finished: gameState === 'OVER' && !replayMode,
-    hint: gameState === 'PLAYING',
-    view: rpgView
+    hint: gameState === 'PLAYING' && !replayMode,
+    view: replayMode ? null : rpgView,
+    terminalInactiveSides: replayMode && replayIndex === replayMoves.length ? replayTerminalInactiveSides : null
   });
 }
 
@@ -3216,7 +3273,10 @@ function handleRoomList(msg) {
 function handleGameSync(msg) {
   resetConnectionPresence();
   roomId = msg.roomId;
-  if (msg.gameType) initGameModule(msg.gameType);
+  if (msg.gameType) initGameModule(msg.gameType); else { resetRoomReplay(); rpgView = null; }
+  lastMove = null;
+  winLine = null;
+  selectedFrom = null;
   let restoredResult = null;
   if (msg.sessionId) {
     mySessionId = msg.sessionId;
@@ -3336,6 +3396,7 @@ function handleGameStart(msg) {
   stopMatchWait(true);
   currentTurn = 1; // 先手方（黑）
   moveCount = 0;
+  document.getElementById('move-count').textContent = '手数: 0';
   moveSeq = 0;
   lastMove = null;
   winLine = null;
@@ -3696,6 +3757,7 @@ function gameOverGuide(type, outcome) {
 }
 
 function handleGameOver(msg) {
+  if (replayMode) exitReplay();
   gameState = 'OVER';
   updateCheckersDrawProgress();
   resetConnectionPresence();
@@ -3713,7 +3775,12 @@ function handleGameOver(msg) {
   if (enterReplayBtn) enterReplayBtn.style.display = mod().html ? 'none' : '';
 
   const isSpectator = myId === 'SPECTATOR';
-  const overData = JSON.parse(msg.data || '{}');
+  let overData = {};
+  try {
+    const parsed = JSON.parse(msg.data || '{}');
+    if (parsed && typeof parsed === 'object') overData = parsed;
+  } catch (_) {}
+  loadRoomReplay(overData);
   if (['BATTLESHIP', 'BLACKJACK', 'DOTS_BOXES', 'FLIGHT_CHESS'].includes(currentGameType) && overData.view) {
     rpgView = overData.view;
     drawBoard();
@@ -3733,15 +3800,9 @@ function handleGameOver(msg) {
   let winLineData = null;
   let eloChange = 0;
   try {
-    const data = JSON.parse(msg.data);
+    const data = overData;
     winLineData = data.winLine || null;
     eloChange = data.eloChange || 0;
-    // 保存对局记录（用于回放）
-    if (data.moveHistory && data.moveHistory.length > 0) {
-      replayMoves = data.moveHistory;
-      replayEffects = data.moveEffects || [];
-      replayInitialBoard = Array.isArray(data.initialBoard) ? data.initialBoard : null;
-    }
     // 分数（含 ELO）
     let scoresHtml = '';
     (data.scores || []).forEach(p => {
@@ -4746,42 +4807,45 @@ function updateTimerDisplay() {
 // 回放（按游戏重建：moveHistory + moveEffects）
 // ============================================================
 function enterReplay() {
-  if (replayMoves.length === 0) return;
-  // 非棋盘玩法没有盘面可回放，复盘走对局记录弹窗里的文字战报
-  if (!board) { alert('该玩法没有棋盘，请在「最近对局」里查看文字战报'); return; }
+  if (replayMode || gameState !== 'OVER' || !replayAvailable || mod().html || !board) return;
   hideSettlementEntry();
-
+  stopReplayPlayback();
+  savedBoard = deepCopyBoard(board);
+  savedReplayState = {
+    lastMove: lastMove ? [...lastMove] : null,
+    winLine: winLine ? deepCopyBoard(winLine) : null,
+    selectedFrom: selectedFrom ? { ...selectedFrom } : null
+  };
   replayMode = true;
   renderConnectionPresence();
   replayIndex = 0;
-  replayPlaying = false;
-  savedBoard = board.map(r => [...r]); // 快照当前棋盘
-
-  // 清空棋盘用于回放
-  initGameModule(currentGameType);
-  lastMove = null;
-  winLine = null;
-  drawBoard();
-
-  const slider = document.getElementById('replay-slider');
-  slider.max = replayMoves.length;
-  slider.value = 0;
-  document.getElementById('replay-step-text').textContent = '0/' + replayMoves.length;
-  document.getElementById('replay-play-btn').textContent = '▶';
+  const empty = replayMoves.length === 0;
+  ['replay-prev-btn', 'replay-play-btn', 'replay-next-btn', 'replay-slider', 'replay-speed'].forEach(id => {
+    const control = document.getElementById(id);
+    if (control) control.disabled = empty;
+  });
+  const status = document.getElementById('replay-status');
+  if (status) status.textContent = empty ? '本局在首次行动前结束，没有可播放的行动。' : '';
+  document.getElementById('replay-slider').max = replayMoves.length;
   document.getElementById('replay-bar').style.display = 'block';
+  replayDraw();
 }
 
 function exitReplay() {
+  if (!replayMode) return;
+  stopReplayPlayback();
   replayMode = false;
   renderConnectionPresence();
-  replayPlaying = false;
-  if (replayTimer) { clearInterval(replayTimer); replayTimer = null; }
   document.getElementById('replay-bar').style.display = 'none';
-
-  // 恢复棋盘
   if (savedBoard) {
     board = savedBoard;
     savedBoard = null;
+  }
+  if (savedReplayState) {
+    lastMove = savedReplayState.lastMove;
+    winLine = savedReplayState.winLine;
+    selectedFrom = savedReplayState.selectedFrom;
+    savedReplayState = null;
   }
   drawBoard();
 
@@ -4792,30 +4856,29 @@ function exitReplay() {
 }
 
 function replayStep(dir) {
-  if (!replayMode) return;
-  const newIndex = Math.max(0, Math.min(replayMoves.length, replayIndex + dir));
-  replayIndex = newIndex;
-  replayDraw();
+  if (!replayMode || !Number.isFinite(Number(dir))) return;
+  replaySeek(replayIndex + Math.trunc(Number(dir)));
 }
 
 function replaySeek(val) {
-  if (!replayMode) return;
-  replayIndex = parseInt(val);
+  if (!replayMode || !Number.isFinite(Number(val))) return;
+  stopReplayPlayback();
+  replayIndex = Math.max(0, Math.min(replayMoves.length, Math.trunc(Number(val))));
   replayDraw();
 }
 
 function replayDraw() {
+  if (!replayMode || !replayAvailable || mod().html) return;
   const m = mod();
   // 随机开局玩法（暗棋）使用服务端保存的开局盘面；固定开局用模块自带布局。
   board = replayInitialBoard ? deepCopyBoard(replayInitialBoard) : m.initialBoard();
   lastMove = null;
   for (let i = 0; i < replayIndex; i++) {
     const mv = replayMoves[i];
-      if (m.usePieceValues && currentGameType === 'FLIGHT_CHESS' && mv[1] < 0) {
-        lastMove = null;
-        continue;
-      }
-      if (mv[0] < 0) continue; // 停一手
+    if ((currentGameType === 'FLIGHT_CHESS' && mv[1] < 0) || mv[0] < 0) {
+      lastMove = null;
+      continue;
+    }
     if (!m.usePieceValues) {
       board[mv[0]][mv[1]] = mv[2];
     }
@@ -4834,40 +4897,43 @@ function replayDraw() {
 }
 
 function toggleReplayPlay() {
+  if (!replayMode || !replayAvailable || replayMoves.length === 0) return;
   if (replayPlaying) {
-    replayPlaying = false;
-    if (replayTimer) { clearInterval(replayTimer); replayTimer = null; }
-    document.getElementById('replay-play-btn').textContent = '▶';
-  } else {
-    if (replayIndex >= replayMoves.length) {
-      replayIndex = 0;
-      replayDraw();
-    }
-    replayPlaying = true;
-    document.getElementById('replay-play-btn').textContent = '⏸';
-    replayTimer = setInterval(() => {
-      if (replayIndex >= replayMoves.length) {
-        toggleReplayPlay();
-        return;
-      }
-      replayIndex++;
-      replayDraw();
-      playStoneSound();
-    }, replaySpeed);
+    stopReplayPlayback();
+    return;
   }
+  if (replayIndex >= replayMoves.length) {
+    replayIndex = 0;
+    replayDraw();
+  }
+  startReplayPlayback();
+}
+
+function startReplayPlayback() {
+  if (!replayMode || !replayAvailable || replayMoves.length === 0) return;
+  stopReplayPlayback();
+  replayPlaying = true;
+  const button = document.getElementById('replay-play-btn');
+  button.textContent = '⏸';
+  button.setAttribute('aria-label', '暂停复盘');
+  const timer = setInterval(() => {
+    // 清理后的旧回调即使已进入事件队列，也不能覆盖新局或新一轮播放。
+    if (replayTimer !== timer || !replayMode || !replayPlaying || !replayAvailable) return;
+    if (replayIndex >= replayMoves.length) { stopReplayPlayback(); return; }
+    replayIndex++;
+    replayDraw();
+    playStoneSound();
+    if (replayIndex >= replayMoves.length) stopReplayPlayback();
+  }, replaySpeed);
+  replayTimer = timer;
 }
 
 function changeReplaySpeed() {
-  replaySpeed = parseInt(document.getElementById('replay-speed').value);
-  if (replayPlaying) {
-    clearInterval(replayTimer);
-    replayTimer = setInterval(() => {
-      if (replayIndex >= replayMoves.length) { toggleReplayPlay(); return; }
-      replayIndex++;
-      replayDraw();
-      playStoneSound();
-    }, replaySpeed);
-  }
+  if (!replayMode || !replayAvailable || replayMoves.length === 0) return;
+  const speed = Number(document.getElementById('replay-speed').value);
+  if (![250, 500, 1000].includes(speed)) return;
+  replaySpeed = speed;
+  if (replayPlaying) startReplayPlayback();
 }
 
 // ============================================================
@@ -6792,7 +6858,7 @@ function rmDraw() {
       last = null;
       continue;
     }
-    if (mv[0] < 0) continue;          // 停一手
+    if (mv[0] < 0) { last = null; continue; } // 停一手后清除上一手高亮
     if (!m.usePieceValues) {
       b[mv[0]][mv[1]] = mv[2];
     }

@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="棋战大厅">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=169">
+<link rel="stylesheet" href="style.css?v=170">
 </head>
 <body>
 
@@ -994,7 +994,7 @@
         <div class="gameover-btns">
           <button class="btn-review" onclick="dismissOverlay()">查看棋盘</button>
           <button class="btn-review" id="gameover-profile" onclick="openOpponentProfile()" style="display:none">对手名片</button>
-          <button class="btn-review" id="btn-enter-replay" onclick="enterReplay()">复盘</button>
+          <button class="btn-review" id="btn-enter-replay" onclick="enterReplay()" disabled>复盘</button>
           <button class="btn-restart" id="gameover-nextmatch" onclick="quickMatchNext()" style="display:none">匹配下一局</button>
           <button class="btn-restart" id="gameover-restart" onclick="requestRestart()">再来一局</button>
           <button class="btn-review" id="gameover-lobby" onclick="leaveRoom()">返回大厅</button>
@@ -1004,18 +1004,19 @@
     <!-- 回放控制栏 -->
     <div id="replay-bar" style="display:none;padding:8px 0;">
       <div class="replay-controls">
-        <button class="btn-outline" style="padding:4px 10px;font-size:0.8rem;" onclick="replayStep(-1)">|&lt;</button>
-        <button class="btn-outline" style="padding:4px 10px;font-size:0.8rem;" id="replay-play-btn" onclick="toggleReplayPlay()">▶</button>
-        <button class="btn-outline" style="padding:4px 10px;font-size:0.8rem;" onclick="replayStep(1)">>|</button>
-        <input type="range" id="replay-slider" min="0" max="0" value="0" oninput="replaySeek(this.value)">
+        <button class="btn-outline" id="replay-prev-btn" aria-label="上一步" style="padding:4px 10px;font-size:0.8rem;" onclick="replayStep(-1)">|&lt;</button>
+        <button class="btn-outline" style="padding:4px 10px;font-size:0.8rem;" id="replay-play-btn" aria-label="播放复盘" onclick="toggleReplayPlay()">▶</button>
+        <button class="btn-outline" id="replay-next-btn" aria-label="下一步" style="padding:4px 10px;font-size:0.8rem;" onclick="replayStep(1)">>|</button>
+        <input type="range" id="replay-slider" aria-label="复盘进度" min="0" max="0" value="0" oninput="replaySeek(this.value)">
         <span id="replay-step-text" style="font-size:0.8rem;min-width:60px;text-align:center;">0/0</span>
-        <select id="replay-speed" style="font-size:0.75rem;padding:2px;" onchange="changeReplaySpeed()">
+        <select id="replay-speed" aria-label="播放速度" style="font-size:0.75rem;padding:2px;" onchange="changeReplaySpeed()">
           <option value="1000">1x</option>
           <option value="500">2x</option>
           <option value="250">4x</option>
         </select>
         <button class="btn-outline" style="padding:4px 10px;font-size:0.8rem;" onclick="exitReplay()">退出复盘</button>
       </div>
+      <div id="replay-status" class="replay-status" role="status" aria-live="polite"></div>
     </div>
     <div id="restart-bar" class="gameover-actions" style="display:none">
       <div class="rematch-status rematch-status-bar" id="restart-rematch-status"
@@ -1049,16 +1050,16 @@
 
 </main>
 
-  <script src="js/games.js?v=169"></script>
-  <script src="js/hidden-info-games.js?v=169"></script>
-  <script src="js/protocol-codec.js?v=169"></script>
-  <script src="js/lobby-games.js?v=169"></script>
-  <script src="js/lobby-leaderboard.js?v=169"></script>
-  <script src="js/lobby-history.js?v=169"></script>
-  <script src="js/room-waiting.js?v=169"></script>
-  <script src="js/high-card.js?v=169"></script>
-  <script src="js/blackjack.js?v=169"></script>
-  <script src="js/account.js?v=169"></script>
-  <script src="app.js?v=169"></script>
+  <script src="js/games.js?v=170"></script>
+  <script src="js/hidden-info-games.js?v=170"></script>
+  <script src="js/protocol-codec.js?v=170"></script>
+  <script src="js/lobby-games.js?v=170"></script>
+  <script src="js/lobby-leaderboard.js?v=170"></script>
+  <script src="js/lobby-history.js?v=170"></script>
+  <script src="js/room-waiting.js?v=170"></script>
+  <script src="js/high-card.js?v=170"></script>
+  <script src="js/blackjack.js?v=170"></script>
+  <script src="js/account.js?v=170"></script>
+  <script src="app.js?v=170"></script>
 </body>
 </html>

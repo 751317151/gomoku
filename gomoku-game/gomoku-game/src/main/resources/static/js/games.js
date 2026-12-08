@@ -272,7 +272,10 @@
 
     legalMoves() { return []; },
 
-    applyEffects(board, effects) { return null; }
+    applyEffects(board, effects) {
+      for (const [row, col, value] of effects || []) board[row][col] = value;
+      return null;
+    }
   };
 
   // ============================================================

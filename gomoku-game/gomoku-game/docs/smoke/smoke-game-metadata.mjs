@@ -62,7 +62,10 @@ function prepare(state, { missingFooter = false, missingPanels = false } = {}) {
     updateTurnStatus() { throw new Error('Initializing metadata must not run turn-state effects'); },
     setStatusMsg() { throw new Error('Initializing metadata must not overwrite the terminal message'); },
     board: [['stale']], selectedFrom: {}, cardAttackFrom: {}, nimSelectedPile: 1, cardPendingTarget: {},
-    bombCatChoice: {}, actionVersion: 99, replayInitialBoard: [['stale']], timerData: null
+    bombCatChoice: {}, actionVersion: 99, replayInitialBoard: [['stale']], timerData: null,
+    replayTimer: null, replayPlaying: false, replayMode: false, replayAvailable: false,
+    replayMoves: [], replayEffects: [], replayTerminalInactiveSides: null, replayIndex: 0,
+    savedBoard: null, savedReplayState: null
   });
   context.resetRpgView();
   return { nodes, footer, status, canvas, classes, state };

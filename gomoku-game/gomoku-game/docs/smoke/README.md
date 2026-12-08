@@ -1,5 +1,15 @@
 # 端到端冒烟脚本（真实 WebSocket 对局）
 
+## 房间复盘与围棋提子 v170
+
+应用目录运行 `node docs/smoke/smoke-room-replay.mjs`：直接执行生产初始化、消息处理器、复盘函数及11个棋盘绘制器，模拟DOM/Canvas/定时器，检查零手局、随机初盘、终局恢复、历史替换、多人末帧、合法提子/PASS、同步与旧回调隔离。默认项目门禁及CI包含该脚本；当前91/91。可用 `APP_SOURCE`、`CATALOG_SOURCE`、`HTML_SOURCE` 指定冻结源码，`OUT_DIR` 指定独立证据目录。重开计数专项同脚本先89通过/2失败，再91/91；V8覆盖仅为报告指定函数的源码跨度。
+
+`smoke-ui-room-replay.mjs` 使用真实隔离Java服务、Chrome及合法WebSocket协议，六组旅程覆盖暗棋、四人点格棋、飞行棋零手/实际起飞、五子棋自然胜局及重开、围棋真实提子与双PASS。以 `JAR_PATH` 指定不可变JAR、`OUT_DIR` 指定全新目录后执行 `node --max-old-space-size=128 docs/smoke/smoke-ui-room-replay.mjs`。不配置外部URL/CDP时会自建独立服务与Chrome，并仅清理本次进程；脚本保存源码/JAR哈希、业务断言、公开帧与截图，业务报告不写访客令牌。
+
+最终冻结包 `target/v170-release-verified.jar`（SHA-256 `3F9913662E1554995E7EAED33C907BFFC2D83D611E1F82036BADD145C9C20E3B`）通过29/29。最终同脚本在首个v170包27项业务通过、1项重开页面计数失败，修复后28项业务及1项控制台检查通过，六旅程无异常；证据 `target/v170-room-replay-counter-red/`、`target/v170-room-replay-release-browser-green/`，自建进程已退出。
+
+围棋公开存档回归扩展为44/44，同脚本旧实现有2项失败；房间回归、构建来源、浏览器和进程退出证据见PROGRESS.md v170。八份无服务VM的默认计数为codec23、玩法库15、metadata29、HTML手数560、存档44、飞行棋13、PASS76、房间91。
+
 ## 围棋/飞行棋PASS权威计数 v169
 
 `node docs/smoke/smoke-pass-move-count.mjs` 直接运行生产handleGameMove，检查围棋PASS、飞行棋跳过及普通棋盘动作；权威手数、序号各自校准，重复、零、非法、缺字段和旧协议均覆盖。默认项目门禁包含该脚本。

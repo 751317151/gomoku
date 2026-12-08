@@ -6,8 +6,8 @@ import { Session } from 'node:inspector';
 import { join, resolve } from 'node:path';
 import { createContext, runInContext } from 'node:vm';
 
-const source = readFileSync(new URL('../../src/main/resources/static/app.js', import.meta.url), 'utf8');
-const catalog = readFileSync(new URL('../../src/main/resources/static/js/games.js', import.meta.url), 'utf8');
+const source = readFileSync(process.env.APP_SOURCE || new URL('../../src/main/resources/static/app.js', import.meta.url), 'utf8');
+const catalog = readFileSync(process.env.CATALOG_SOURCE || new URL('../../src/main/resources/static/js/games.js', import.meta.url), 'utf8');
 const start = source.indexOf('function openRecordReplay(id, gameType) {');
 const end = source.indexOf('// 排行榜（分游戏页签）', start);
 assert.ok(start > 0 && end > start, 'Locate complete production replay functions');
@@ -115,6 +115,21 @@ await check('Switching from a playing record to zero stops its timer', async () 
 await check('Nonempty legacy records still open without an authoritative count', async () => {
   const state = prepare({ ...record('GOMOKU', [[0, 0, 1]]), moveCount: undefined, gameType: null });
   await open('legacy-id', 'GOMOKU'); assert.deepEqual(state.alerts, []); assert.equal(context.rmGameType, 'GOMOKU');
+});
+await check('Go archive applies a legal corner capture and clears the last-move marker on PASS', async () => {
+  const rec = record('GO9', [[0, 1, 1], [0, 0, 2], [1, 0, 1], [-2, -2, 2], [-2, -2, 1]]);
+  rec.moveEffects = [[], [], [[0, 0, 0]], [], []];
+  prepare(rec); await open(); context.rmSeek(2);
+  assert.equal(draws.at(-1).board[0][0], 2);
+  context.rmSeek(3); assert.equal(draws.at(-1).board[0][0], 0);
+  assert.deepEqual(plain(draws.at(-1).options.lastMove), [1, 0]);
+  context.rmSeek(5); assert.equal(draws.at(-1).options.lastMove, null);
+  assert.equal(draws.at(-1).board[0][0], 0);
+  context.rmSeek(2); assert.equal(draws.at(-1).board[0][0], 2);
+});
+await check('Go archive PASS clears the preceding move marker without changing stones', async () => {
+  prepare(record('GO9', [[0, 0, 1], [-2, -2, 2]])); await open(); context.rmSeek(2);
+  assert.equal(draws.at(-1).board[0][0], 1); assert.equal(draws.at(-1).options.lastMove, null);
 });
 await check('Nonempty HTML reports, initial frame and escaped deck summaries still work', async () => {
   const rec = record('HIGH_CARD', [[1, 2, 1]]); rec.participants[0] = { name: '<玩家>', result: 'LOSE', eloChange: -3, ai: true, deckLabel: '快攻', deckSummary: '<配比>' };

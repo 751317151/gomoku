@@ -64,6 +64,7 @@ jobs:
           node docs/smoke/smoke-record-replay-empty.mjs
           node docs/smoke/smoke-flight-chess-replay.mjs
           node docs/smoke/smoke-pass-move-count.mjs
+          node docs/smoke/smoke-room-replay.mjs
       - name: Check Linux deployment scripts
         shell: bash
         run: |

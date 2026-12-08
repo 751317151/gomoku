@@ -41,7 +41,7 @@ try {
     & node $taskMoveSequenceSmoke
     if ($LASTEXITCODE -ne 0) { throw "Game move count regression failed: $taskMoveSequenceSmoke" }
 
-    foreach ($taskReplaySmoke in @('smoke-record-replay-empty.mjs', 'smoke-flight-chess-replay.mjs', 'smoke-pass-move-count.mjs')) {
+    foreach ($taskReplaySmoke in @('smoke-record-replay-empty.mjs', 'smoke-flight-chess-replay.mjs', 'smoke-pass-move-count.mjs', 'smoke-room-replay.mjs')) {
         $taskReplayPath = Join-Path 'gomoku-game/gomoku-game/docs/smoke' $taskReplaySmoke
         & node $taskReplayPath
         if ($LASTEXITCODE -ne 0) { throw "Record replay regression failed: $taskReplayPath" }

@@ -3426,6 +3426,8 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 }
 .replay-controls { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:8px; }
 .replay-controls button, .replay-controls select { flex:0 0 auto; white-space:nowrap; }
+.replay-status { margin-top:8px; color:var(--text-dim); font-size:0.8rem; text-align:center; }
+.replay-status:empty { display:none; }
 #replay-slider { flex:1 1 100px; min-width:80px; max-width:100%; }
 @media (max-width: 600px) {
   .replay-controls { gap:6px; }
