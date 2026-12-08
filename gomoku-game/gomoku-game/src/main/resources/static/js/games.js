@@ -1366,13 +1366,63 @@
       return b;
     },
 
+    // board 每格仅容纳一个值；历史快照的重复坐标才保留了叠子的全部身份。
+    replayPlayers(history, effects, index, playerCount) {
+      const count = Number.isInteger(playerCount) && playerCount >= 2 && playerCount <= 4 ? playerCount : 4;
+      let players = Array.from({ length: count }, (_, side) => ({ side: side + 1, positions: [0, 0, 0, 0] }));
+      const moves = Array.isArray(history) ? history : [];
+      const limit = Number.isFinite(Number(index)) ? Math.max(0, Math.min(moves.length, Math.trunc(Number(index)))) : 0;
+      let start = 0;
+      // 最近的完整快照已经包含此前所有行动，拖动长棋谱时无需反复解码旧快照。
+      for (let i = limit - 1; i >= 0; i--) {
+        const snapshot = Array.isArray(effects) ? effects[i] : null;
+        if (!Array.isArray(snapshot)) continue;
+        const positions = Array.from({ length: count }, () => Array(4).fill(null));
+        let valid = true, seen = 0;
+        for (const entry of snapshot) {
+          if (!Array.isArray(entry)) { valid = false; break; }
+          const [row, col, value] = entry;
+          if (value === 0) continue;
+          const side = Math.floor(value / 10), piece = value % 10;
+          if (!Number.isInteger(value) || side < 1 || side > count || piece < 0 || piece > 3
+              || positions[side - 1][piece] !== null) { valid = false; break; }
+          const base = FLIGHT_BASES[side - 1][piece];
+          const track = FLIGHT_TRACK.findIndex(([r, c]) => r === row && c === col);
+          const pos = row === base[0] && col === base[1] ? 0 : row === 7 && col === 7 ? 57 : track >= 0 ? track + 1 : -1;
+          if (pos < 0) { valid = false; break; }
+          positions[side - 1][piece] = pos;
+          seen++;
+        }
+        // 旧记录缺完整 effects 时按历史回退；完整快照还能恢复未记入行动的离场重置。
+        if (valid && seen === count * 4) {
+          players = positions.map((positions, side) => ({ side: side + 1, positions }));
+          start = i + 1;
+          break;
+        }
+      }
+      for (let i = start; i < limit; i++) {
+        const move = moves[i];
+        if (!Array.isArray(move)) continue;
+        const [side, piece, , to] = move;
+        if (Number.isInteger(side) && side >= 1 && side <= count && Number.isInteger(piece) && piece >= 0 && piece < 4
+            && Number.isInteger(to) && to >= 1 && to <= 57) {
+          // to 已是跳格后的绝对位置；终点可共享，跑道撞回所有敌方叠子。
+          if (to < 57) players.forEach(p => {
+            if (p.side !== side) p.positions = p.positions.map(pos => pos === to ? 0 : pos);
+          });
+          players[side - 1].positions[piece] = to;
+        }
+      }
+      return players;
+    },
+
     draw(ctx, board, opts) {
       const pad = this.padding, cell = this.cell;
       const W = this.canvasWidth(), H = this.canvasHeight();
       ctx.fillStyle = '#101820';
       ctx.fillRect(0, 0, W, H);
 
-      const view = opts.view || {};
+      const view = opts.replaying ? {} : opts.view || {};
       const playerCount = [view.playerCount, opts.playerCount]
         .find(count => Number.isInteger(count) && count >= 2 && count <= 4) || 4;
       const inactive = new Set(Array.isArray(opts.terminalInactiveSides)
@@ -1442,7 +1492,7 @@
       ctx.textBaseline = 'middle';
       ctx.fillText('终', pad + 7 * cell + cell / 2, pad + 7 * cell + cell / 2);
 
-      // 棋子（同一格可叠多枚）；服务端 players 是完整位置，board 只用于兼容旧快照。
+      // 实盘或历史的逐枚位置均保留叠子；board 只用于兼容没有位置数据的调用方。
       const stacks = new Map();
       for (let r = 0; r < this.rows; r++) for (let c = 0; c < this.cols; c++) {
         if (!board[r] || !board[r][c]) continue;
@@ -1452,9 +1502,10 @@
         if (!stacks.has(key)) stacks.set(key, []);
         stacks.get(key).push(board[r][c]);
       }
-      if (Array.isArray(view.players)) {
+      const piecePlayers = opts.replaying ? opts.replayPlayers : view.players;
+      if (Array.isArray(piecePlayers)) {
         stacks.clear();
-        view.players.forEach(p => {
+        piecePlayers.forEach(p => {
           if (p.side < 1 || p.side > playerCount || inactive.has(p.side)) return;
           const positions = Array.isArray(p.positions) ? p.positions : [];
           positions.forEach((pos, piece) => {

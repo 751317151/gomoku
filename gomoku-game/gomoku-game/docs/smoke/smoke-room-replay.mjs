@@ -285,6 +285,22 @@ check('Flight Chess history retains its side/piece/progress encoding, including 
   const state = prepare('FLIGHT_CHESS'); finish([[1, 0, 56, 57, 1, 1, 0]], { moveEffects: [[[0, 0, 0], [7, 7, 10]]] });
   context.enterReplay(); context.replaySeek(1); assert.equal(stepText(state), '1/1'); assert.equal(lastFrame().board[7][7], 10);
 });
+check('Room Flight Chess replay rebuilds individual stacks on seek and restores the live terminal view on exit', () => {
+  prepare('FLIGHT_CHESS');
+  const moves = [[1, 0, 0, 1, 6, 0, 0], [1, 1, 0, 1, 6, 0, 0], [2, -1, -1, -1, 2, 0, 0]];
+  const live = { playerCount: 2, over: true, players: [{ side: 1, positions: [57, 57, 57, 57] },
+    { side: 2, positions: [0, 0, 0, 0], eliminated: true }] };
+  finish(moves, { view: live, terminalInactiveSides: [2] }); context.enterReplay();
+  assert.deepEqual(lastFrame().options.replayPlayers.map(p => p.positions), [[0, 0, 0, 0], [0, 0, 0, 0]]);
+  context.replaySeek(2);
+  assert.deepEqual(lastFrame().options.replayPlayers.map(p => p.positions), [[1, 1, 0, 0], [0, 0, 0, 0]]);
+  assert.equal(lastFrame().options.view, null); assert.equal(lastFrame().options.terminalInactiveSides, null);
+  context.replaySeek(3); assert.deepEqual(lastFrame().options.terminalInactiveSides, [2]);
+  assert.deepEqual(lastFrame().options.replayPlayers[0].positions, [1, 1, 0, 0]);
+  context.replaySeek(1); assert.deepEqual(lastFrame().options.replayPlayers[0].positions, [1, 0, 0, 0]);
+  context.exitReplay(); assert.equal(lastFrame().options.replayPlayers, null);
+  assert.deepEqual(lastFrame().options.view.players, live.players);
+});
 for (const action of ['pause', 'speed', 'exit', 'initialize']) check('A cancelled playback callback cannot mutate the display after ' + action, () => {
   const state = prepare(); finish([[0, 0, 1], [0, 1, 2]]); context.enterReplay(); context.toggleReplayPlay();
   const old = [...state.timers.values()][0].callback;

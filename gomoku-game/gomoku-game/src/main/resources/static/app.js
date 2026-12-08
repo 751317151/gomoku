@@ -327,6 +327,7 @@ function drawBoard() {
     finished: gameState === 'OVER' && !replayMode,
     hint: gameState === 'PLAYING' && !replayMode,
     view: replayMode ? null : rpgView,
+    replayPlayers: replayMode && m.replayPlayers ? m.replayPlayers(replayMoves, replayEffects, replayIndex, targetPlayers) : null,
     terminalInactiveSides: replayMode && replayIndex === replayMoves.length ? replayTerminalInactiveSides : null
   });
 }
@@ -1403,6 +1404,15 @@ function tryMoveFromPixel(clientX, clientY) {
     );
     if (!hit) return;
     const legal = Array.isArray(rpgView?.legalMoves) ? rpgView.legalMoves : [];
+    // 合法落点可能同时是己方棋子的起点；先完成已选走子，才能正常叠子。
+    const move = selectedFrom && legal.find(m => m.fromRow === selectedFrom.row && m.fromCol === selectedFrom.col
+      && m.toRow === hit.row && m.toCol === hit.col);
+    if (move) {
+      sendMove(hit.row, hit.col, selectedFrom.row, selectedFrom.col);
+      selectedFrom = null;
+      drawBoard();
+      return;
+    }
     const ownMove = legal.find(m => m.fromRow === hit.row && m.fromCol === hit.col);
     if (ownMove && (!selectedFrom || selectedFrom.row !== hit.row || selectedFrom.col !== hit.col)) {
       selectedFrom = hit;
@@ -1410,14 +1420,6 @@ function tryMoveFromPixel(clientX, clientY) {
       return;
     }
     if (!selectedFrom) return;
-    const move = legal.find(m => m.fromRow === selectedFrom.row && m.fromCol === selectedFrom.col
-      && m.toRow === hit.row && m.toCol === hit.col);
-    if (!move) {
-      selectedFrom = null;
-      drawBoard();
-      return;
-    }
-    sendMove(hit.row, hit.col, selectedFrom.row, selectedFrom.col);
     selectedFrom = null;
     drawBoard();
     return;
@@ -6871,6 +6873,7 @@ function rmDraw() {
 
   m.draw(c2d, b, { lastMove: last, winLine: null, myStone: 0, currentTurn: 0, hint: false,
     playerCount: rmPlayerCount, replaying: true,
+    replayPlayers: m.replayPlayers ? m.replayPlayers(rmMoves, rmEffects, rmIndex, rmPlayerCount) : null,
     terminalInactiveSides: rmIndex === rmMoves.length ? rmTerminalInactiveSides : null });
 
   const slider = document.getElementById('rm-slider');

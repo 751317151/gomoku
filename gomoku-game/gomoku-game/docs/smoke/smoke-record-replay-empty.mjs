@@ -131,6 +131,19 @@ await check('Go archive PASS clears the preceding move marker without changing s
   prepare(record('GO9', [[0, 0, 1], [-2, -2, 2]])); await open(); context.rmSeek(2);
   assert.equal(draws.at(-1).board[0][0], 1); assert.equal(draws.at(-1).options.lastMove, null);
 });
+await check('Flight Chess archives preserve stacked identities across PASS and backward seek', async () => {
+  const rec = record('FLIGHT_CHESS', [[1, 0, 0, 1, 6, 0, 0], [1, 1, 0, 1, 6, 0, 0],
+    [2, -1, -1, -1, 2, 0, 0]]);
+  rec.terminalInactiveSides = [2];
+  prepare(rec); await open();
+  assert.deepEqual(plain(draws.at(-1).options.replayPlayers).map(p => p.positions), [[0, 0, 0, 0], [0, 0, 0, 0]]);
+  context.rmSeek(2);
+  assert.deepEqual(plain(draws.at(-1).options.replayPlayers).map(p => p.positions), [[1, 1, 0, 0], [0, 0, 0, 0]]);
+  assert.equal(draws.at(-1).options.terminalInactiveSides, null);
+  context.rmSeek(3); assert.deepEqual(plain(draws.at(-1).options.terminalInactiveSides), [2]);
+  assert.deepEqual(plain(draws.at(-1).options.replayPlayers[0].positions), [1, 1, 0, 0]);
+  context.rmSeek(1); assert.deepEqual(plain(draws.at(-1).options.replayPlayers[0].positions), [1, 0, 0, 0]);
+});
 await check('Nonempty HTML reports, initial frame and escaped deck summaries still work', async () => {
   const rec = record('HIGH_CARD', [[1, 2, 1]]); rec.participants[0] = { name: '<玩家>', result: 'LOSE', eloChange: -3, ai: true, deckLabel: '快攻', deckSummary: '<配比>' };
   const state = prepare(rec); await open('bad/id');

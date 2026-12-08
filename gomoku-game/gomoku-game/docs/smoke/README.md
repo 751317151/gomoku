@@ -1,5 +1,19 @@
 # 端到端冒烟脚本（真实 WebSocket 对局）
 
+## 飞行棋叠子交互与历史回放 v171
+
+飞行棋生产renderer、历史位置重建和Canvas点击分支共40/40；房间复盘92/92、公开存档45/45。同脚本在冻结v170静态源分别17通过/23失败、91通过/1失败、44通过/1失败，证据 target/v171-final-red/。覆盖起飞叠子、拆子、撞回多个敌子、终点共享、PASS、完整/损坏/缺失快照、反向跳转、末帧退出与实盘view隔离。三项V8源码跨度覆盖均超过99%，不代表全项目或行覆盖率。
+
+真实浏览器专项：
+
+~~~powershell
+$env:JAR_PATH='target/v171-release-verified.jar'
+$env:OUT_DIR='target/ui-flight-chess-stacks-local'
+node --max-old-space-size=128 docs/smoke/smoke-ui-flight-chess-stacks.mjs
+~~~
+
+v170同字节脚本复现9项产品失败，其中一次物理点击受阻后明确记录合法MOVE回退；v171的18次真实操作没有回退，22/22通过，无控制台错误。房内和公开存档均核对逐枚Canvas位置，含390px与终局末帧；8张截图及进程退出收据在 target/v171-flight-stacks-browser-green/。测试后只修首部注释，可执行正文一致，见 comment-only-change.json。冻结包及完整门禁证据见PROGRESS.md v171；默认八份VM计数更新为23/15/29/560/45/40/76/92。
+
 ## 房间复盘与围棋提子 v170
 
 应用目录运行 `node docs/smoke/smoke-room-replay.mjs`：直接执行生产初始化、消息处理器、复盘函数及11个棋盘绘制器，模拟DOM/Canvas/定时器，检查零手局、随机初盘、终局恢复、历史替换、多人末帧、合法提子/PASS、同步与旧回调隔离。默认项目门禁及CI包含该脚本；当前91/91。可用 `APP_SOURCE`、`CATALOG_SOURCE`、`HTML_SOURCE` 指定冻结源码，`OUT_DIR` 指定独立证据目录。重开计数专项同脚本先89通过/2失败，再91/91；V8覆盖仅为报告指定函数的源码跨度。
