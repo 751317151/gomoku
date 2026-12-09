@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="棋战大厅">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=172">
+<link rel="stylesheet" href="style.css?v=173">
 </head>
 <body>
 
@@ -974,23 +974,27 @@
         <div id="bomb-cat-log" class="quiz-log"></div>
       </div>
       <div id="gameover-overlay">
-        <div class="gameover-result" id="gameover-result">胜利！</div>
-        <div class="gameover-sub" id="gameover-sub"></div>
-        <div class="gameover-insight" id="gameover-insight" hidden></div>
-        <div class="gameover-scores" id="gameover-scores"></div>
-        <div class="gameover-rewards" id="gameover-rewards"></div>
-        <section class="gameover-social" id="gameover-social" aria-labelledby="gameover-social-title" hidden>
-          <div class="gameover-social-head">
-            <div class="gameover-social-title-row">
-              <span class="gameover-social-kicker">赛后社交</span>
-              <strong id="gameover-social-title">把刚才的对手留下</strong>
-            </div>
-            <span class="gameover-social-hint">加好友，下次直接约战</span>
+        <div class="gameover-content" id="gameover-content" tabindex="0" aria-label="本局结算详情">
+          <div class="gameover-summary">
+            <div class="gameover-result" id="gameover-result">胜利！</div>
+            <div class="gameover-sub" id="gameover-sub"></div>
+            <div class="gameover-insight" id="gameover-insight" hidden></div>
+            <div class="gameover-scores" id="gameover-scores"></div>
+            <div class="gameover-rewards" id="gameover-rewards"></div>
+            <section class="gameover-social" id="gameover-social" aria-labelledby="gameover-social-title" hidden>
+              <div class="gameover-social-head">
+                <div class="gameover-social-title-row">
+                  <span class="gameover-social-kicker">赛后社交</span>
+                  <strong id="gameover-social-title">把刚才的对手留下</strong>
+                </div>
+                <span class="gameover-social-hint">加好友，下次直接约战</span>
+              </div>
+              <div class="gameover-social-list" id="gameover-social-list" aria-live="polite"></div>
+              <div class="gameover-social-status" id="gameover-social-status" role="status" aria-live="polite" hidden></div>
+            </section>
+            <div class="rematch-status" id="rematch-status" role="status" aria-live="polite"></div>
           </div>
-          <div class="gameover-social-list" id="gameover-social-list" aria-live="polite"></div>
-          <div class="gameover-social-status" id="gameover-social-status" role="status" aria-live="polite" hidden></div>
-        </section>
-        <div class="rematch-status" id="rematch-status" role="status" aria-live="polite"></div>
+        </div>
         <div class="gameover-btns">
           <button class="btn-review" onclick="dismissOverlay()">查看棋盘</button>
           <button class="btn-review" id="gameover-profile" onclick="openOpponentProfile()" style="display:none">对手名片</button>
@@ -1050,16 +1054,16 @@
 
 </main>
 
-  <script src="js/games.js?v=172"></script>
-  <script src="js/hidden-info-games.js?v=172"></script>
-  <script src="js/protocol-codec.js?v=172"></script>
-  <script src="js/lobby-games.js?v=172"></script>
-  <script src="js/lobby-leaderboard.js?v=172"></script>
-  <script src="js/lobby-history.js?v=172"></script>
-  <script src="js/room-waiting.js?v=172"></script>
-  <script src="js/high-card.js?v=172"></script>
-  <script src="js/blackjack.js?v=172"></script>
-  <script src="js/account.js?v=172"></script>
-  <script src="app.js?v=172"></script>
+  <script src="js/games.js?v=173"></script>
+  <script src="js/hidden-info-games.js?v=173"></script>
+  <script src="js/protocol-codec.js?v=173"></script>
+  <script src="js/lobby-games.js?v=173"></script>
+  <script src="js/lobby-leaderboard.js?v=173"></script>
+  <script src="js/lobby-history.js?v=173"></script>
+  <script src="js/room-waiting.js?v=173"></script>
+  <script src="js/high-card.js?v=173"></script>
+  <script src="js/blackjack.js?v=173"></script>
+  <script src="js/account.js?v=173"></script>
+  <script src="app.js?v=173"></script>
 </body>
 </html>

@@ -1,5 +1,23 @@
 # 端到端冒烟脚本（真实 WebSocket 对局）
 
+## 固定结算操作、短屏与真实重开 v173
+
+应用目录打包后以独立输出目录运行：
+
+~~~powershell
+$env:JAR_PATH='target/v173-release-verified-r2.jar'
+$env:OUT_DIR='target/my-settlement-actions'
+node --max-old-space-size=128 docs/smoke/smoke-ui-settlement-actions.mjs
+$env:OUT_DIR='target/my-settlement-layout'
+node --max-old-space-size=128 docs/smoke/smoke-ui-doudizhu-forfeit.mjs
+~~~
+
+第一份脚本使用真实双人飞行棋与隔离浏览器身份，CDP只延迟真实名片/任务/成长响应；检查320/390/1280px下按下后加载、原位置松开仍能进入零手复盘，按钮几何稳定、目标44px及无横向溢出，保存脚本/JAR哈希。冻结v172同字节脚本9项业务检查中4失败，最终v173包10/10（含控制台检查），证据 target/v173-settlement-actions-red-r3/ 与 target/v173-settlement-actions-final-green/。
+
+第二份脚本保留真实三人斗地主各类认输与终局隐私检查，详情滚动兼容旧布局；新增390/320×568短屏原生Home/End、固定全部44px按钮和三票重开后再次认输复顶。最终包13/13，证据 target/v173-doudizhu-settlement-final-green/。首候选包实际复现旧偏移561与标题出屏，随后遇后台CDP超时；最终脚本只增加页面前置调度，红测脚本与差异收据另存 target/v173-settlement-scroll-reset-red/，不冒称最终同字节完整红测。私牌截图继续用临时遮罩并finally恢复。
+
+Java专项可执行 mvn '-DforkCount=0' '-Dtest=SimultaneousForfeitRoomTest' test，新类18/18；真实网络6场景440检查的逐席终局/观众/原会话重连证据在 target/v173-simultaneous-network-green/audit.json。完整门禁、冻结包哈希及验证边界见根PROGRESS.md。
+
 ## 房内与公开存档复盘控件 v172
 
 应用目录运行 node docs/smoke/smoke-record-replay-empty.mjs，覆盖复盘输入边界、手动定位暂停、末帧即时停止、关闭/重开/替换记录的定时器隔离、动态 aria-label 与零手控件；当前绿色回归 **58/58**，红绿证据分别在 target/v172-archive-controls-red/ 与 target/v172-archive-controls-green/。V8 数字为指定生产函数源码跨度，不代表全项目覆盖率。

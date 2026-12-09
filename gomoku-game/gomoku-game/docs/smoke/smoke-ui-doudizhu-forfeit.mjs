@@ -1,6 +1,7 @@
 // Actual Chrome UI against the isolated packaged service. Only public settlement text is saved.
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { withGameBrowser, until } from './lib/browser-harness.mjs';
@@ -8,8 +9,12 @@ import { withGameBrowser, until } from './lib/browser-harness.mjs';
 export async function runForfeitBrowser({ timeoutCheckpoint } = {}) {
   await withGameBrowser('ui-doudizhu-forfeit', async ({ browser, app, ws, out, check, guest }) => {
     const doudizhuFooter = '3 人 · 叫地主 · 地主获得底牌 · 农民协作对抗地主';
-    const contexts = [], layoutFailures = [], metadataFailures = [];
-    const evidence = { startedAt: new Date().toISOString(), failed: false, scenarios: [], mobileLayout: [], terminalMetadata: [] };
+    const contexts = [], layoutFailures = [], metadataFailures = [], scrollResetFailures = [];
+    const script = readFileSync(fileURLToPath(import.meta.url));
+    const evidence = { startedAt: new Date().toISOString(), failed: false,
+      scriptSha256: createHash('sha256').update(script).digest('hex'),
+      scenarios: [], mobileLayout: [], terminalMetadata: [], repeatedSettlement: [] };
+    writeFileSync(join(out, 'smoke-ui-doudizhu-forfeit.mjs'), script);
     const save = () => writeFileSync(join(out, 'doudizhu-forfeit-ui.json'), JSON.stringify(evidence, null, 2));
     class Page {
       constructor(session) { this.session = session; }
@@ -93,6 +98,7 @@ export async function runForfeitBrowser({ timeoutCheckpoint } = {}) {
         + 'wire:window.__forfeitWire};})()');
     }
     async function terminalMetadata(page, label, winners, finishReason, before, reconnect = false) {
+      await page.send('Page.bringToFront');
       // Observe another real compositor turn without calling renderers or changing production state.
       await page.eval('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
       const after = await state(page), won = winners.includes(before.side), failures = [];
@@ -135,7 +141,9 @@ export async function runForfeitBrowser({ timeoutCheckpoint } = {}) {
       if (failures.length) metadataFailures.push({ label, side: before.side, failures });
       save();
     }
-    async function mobileLayout(page, label) {
+    async function mobileLayout(page, label, { width = 390, height = 844, keyboard = false } = {}) {
+      await page.send('Page.bringToFront');
+      await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
       // Wait for genuine asynchronous rewards and both fetched social profiles. Never synthesize tall content.
       await until(() => page.eval('(()=>{const rows=[...document.querySelectorAll("#gameover-social-list .gameover-social-row")];'
         + 'return document.querySelectorAll("#gameover-rewards .reward-chip").length>0&&rows.length===2&&rows.every(row=>{'
@@ -143,30 +151,56 @@ export async function runForfeitBrowser({ timeoutCheckpoint } = {}) {
       label + ': genuine reward chips and two fetched social opponents', 20000);
       const sample = () => page.eval('(()=>{const overlay=document.getElementById("gameover-overlay"),title=document.getElementById("gameover-result");'
         + 'const rect=e=>{const r=e.getBoundingClientRect();return {top:r.top,right:r.right,bottom:r.bottom,left:r.left,width:r.width,height:r.height};};'
-        + 'const css=getComputedStyle(overlay),titleCss=getComputedStyle(title);return {viewport:{width:innerWidth,height:innerHeight},pageScrollY:scrollY,'
-        + 'overlay:rect(overlay),title:rect(title),scrollTop:overlay.scrollTop,scrollHeight:overlay.scrollHeight,clientHeight:overlay.clientHeight,'
+        + 'const content=document.getElementById("gameover-content")||overlay,css=getComputedStyle(overlay),titleCss=getComputedStyle(title);return {viewport:{width:innerWidth,height:innerHeight},pageScrollY:scrollY,'
+        + 'overlay:rect(overlay),title:rect(title),content:rect(content),scrollTop:content.scrollTop,scrollHeight:content.scrollHeight,clientHeight:content.clientHeight,'
         + 'justifyContent:css.justifyContent,overflowY:css.overflowY,overflowAnchor:css.overflowAnchor,paddingTop:parseFloat(css.paddingTop),paddingBottom:parseFloat(css.paddingBottom),'
         + 'titleMarginTop:titleCss.marginTop,titleFlexShrink:titleCss.flexShrink,rewardChips:[...document.querySelectorAll("#gameover-rewards .reward-chip")].map(e=>e.textContent),'
         + 'socialOpponents:[...document.querySelectorAll("#gameover-social-list .gameover-social-row")].map(e=>({relation:e.querySelector(".gameover-social-relation")?.textContent,actions:e.querySelectorAll("button").length})),'
         + 'buttons:[...overlay.querySelectorAll(".gameover-btns button")].filter(e=>e.getClientRects().length).map(e=>({label:e.textContent,...rect(e)}))};})()');
       const scroll = async position => {
-        await page.eval('(()=>{const overlay=document.getElementById("gameover-overlay");overlay.scrollTop=' + position + ';return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));})()');
+        await page.eval('(()=>{const overlay=document.getElementById("gameover-overlay"),content=document.getElementById("gameover-content")||overlay;content.scrollTop=' + position + ';return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));})()');
       };
       const natural = await sample();
-      // The settlement lives in the game panel, not a fixed viewport dialog. Reach it by genuine outer-page scrolling first.
+      // The fixed settlement keeps actions visible while its genuine summary content scrolls.
       await page.eval('document.getElementById("gameover-overlay").scrollIntoView({block:"start",behavior:"instant"});new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
-      await scroll('0'); const top = await sample(); await page.shot(label + '-top-390');
-      await scroll('overlay.scrollHeight'); const bottom = await sample(); await page.shot(label + '-bottom-390');
+      await scroll('0'); const top = await sample(); await page.shot(label + '-top-' + width + 'x' + height);
+      await scroll('content.scrollHeight'); const bottom = await sample(); await page.shot(label + '-bottom-' + width + 'x' + height);
       await scroll('0'); const restoredTop = await sample();
       const visibleTitle = view => Math.abs(view.scrollTop) <= 1
         && view.title.top >= Math.max(0, view.overlay.top) + view.paddingTop - 1
         && view.title.bottom <= Math.min(view.viewport.height, view.overlay.bottom) - view.paddingBottom + 1;
       const titleVisibleAtTop = visibleTitle(top), titleVisibleAfterRestore = visibleTitle(restoredTop);
-      const bottomButtonsVisible = bottom.buttons.length >= 3 && bottom.buttons.every(button => button.height >= 44
-        && button.top >= Math.max(0, bottom.overlay.top) - 1
-        && button.bottom <= Math.min(bottom.viewport.height, bottom.overlay.bottom) + 1);
+      const visibleButtons = view => view.buttons.length >= 3 && view.buttons.every(button => button.height >= 44 && button.width >= 44
+        && button.left >= -1 && button.right <= view.viewport.width + 1
+        && button.top >= Math.max(0, view.overlay.top) - 1
+        && button.bottom <= Math.min(view.viewport.height, view.overlay.bottom) + 1);
+      const bottomButtonsVisible = visibleButtons(bottom);
       const reachedBottom = Math.abs(bottom.scrollHeight - bottom.clientHeight - bottom.scrollTop) <= 1;
       const findings = { label, natural, top, bottom, restoredTop, titleVisibleAtTop, titleVisibleAfterRestore, bottomButtonsVisible, reachedBottom };
+      if (keyboard) {
+        // Focus the actual tabindex-enabled scroll region, then use native Chrome keys.
+        // Content, rewards, relationships and all handlers remain the real service output.
+        await page.send('Page.bringToFront');
+        const focused = await page.eval('(()=>{const content=document.getElementById("gameover-content");content?.focus({preventScroll:true});return !!content&&document.activeElement===content;})()');
+        const key = async (name, value) => {
+          for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', {
+            type, key: name, code: name, windowsVirtualKeyCode: value });
+        };
+        await key('End', 35);
+        await until(async () => { const view = await sample(); return Math.abs(view.scrollHeight - view.clientHeight - view.scrollTop) <= 1; }, label + ': native End reaches the summary bottom');
+        const keyBottom = await sample(); await page.shot(label + '-keyboard-end');
+        await key('Home', 36);
+        await until(async () => (await sample()).scrollTop <= 1, label + ': native Home restores the summary top');
+        const keyTop = await sample();
+        const fixed = view => view.buttons.length === top.buttons.length && view.buttons.every((button, index) => {
+          const original = top.buttons[index];
+          return button.label === original.label && Math.abs(button.top - original.top) <= 1 && Math.abs(button.left - original.left) <= 1;
+        });
+        const passed = focused && top.scrollHeight > top.clientHeight + 1 && visibleTitle(keyTop)
+          && [top, bottom, restoredTop, keyBottom, keyTop].every(view => visibleButtons(view) && fixed(view));
+        findings.keyboard = { focused, keyBottom, keyTop, passed };
+        if (!passed) layoutFailures.push({ label, keyboard: findings.keyboard, top, bottom });
+      }
       evidence.mobileLayout.push(findings);
       if (!titleVisibleAtTop || !titleVisibleAfterRestore || !bottomButtonsVisible || !reachedBottom) layoutFailures.push({
         label, titleVisibleAtTop, titleVisibleAfterRestore, bottomButtonsVisible, reachedBottom,
@@ -211,6 +245,32 @@ export async function runForfeitBrowser({ timeoutCheckpoint } = {}) {
       for (const context of contexts.splice(0)) await browser.send('Target.disposeBrowserContext', { browserContextId: context });
       for (const page of pages) { const index = browser.pages.indexOf(page); if (index >= 0) browser.pages.splice(index, 1); }
     }
+    async function repeatedSettlement(pages) {
+      const page = pages[1];
+      await page.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 400, deviceScaleFactor: 1, mobile: true });
+      const sample = () => page.eval('(()=>{const overlay=document.getElementById("gameover-overlay"),content=document.getElementById("gameover-content"),title=document.getElementById("gameover-result").getBoundingClientRect();'
+        + 'return {state:gameState,visible:overlay.classList.contains("show"),scrollTop:content.scrollTop,scrollHeight:content.scrollHeight,clientHeight:content.clientHeight,titleTop:title.top,titleBottom:title.bottom,contentTop:content.getBoundingClientRect().top,'
+        + 'gameOverFrames:window.__forfeitWire.filter(event=>event.direction==="received"&&event.type==="GAME_OVER").length};})()');
+      await page.eval('(()=>{const content=document.getElementById("gameover-content");content.scrollTop=content.scrollHeight;return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));})()');
+      const before = await sample();
+      for (const player of pages) {
+        await player.send('Page.bringToFront');
+        await player.click('#gameover-restart');
+      }
+      await until(async () => (await Promise.all(pages.map(player => player.eval('gameState==="PLAYING"&&rpgView.bidding&&!document.getElementById("gameover-overlay").classList.contains("show")')))).every(Boolean), 'three real rematch votes start a new bidding game');
+      await surrender(pages[0]);
+      await until(() => page.eval('gameState==="OVER"&&document.getElementById("gameover-overlay").classList.contains("show")'), 'second real surrender reopens settlement');
+      await page.eval('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+      const after = await sample();
+      const passed = before.scrollTop > 1 && after.gameOverFrames === before.gameOverFrames + 1
+        && Math.abs(after.scrollTop) <= 1 && after.titleTop >= after.contentTop - 1
+        && after.titleBottom <= after.contentTop + after.clientHeight + 1;
+      const findings = { label: 'real-rematch-reopens-summary-at-top', before, after, passed };
+      evidence.repeatedSettlement.push(findings);
+      if (!passed) scrollResetFailures.push(findings);
+      await page.shot('rematch-second-settlement-natural-320x400');
+      save();
+    }
     try {
       if (timeoutCheckpoint) {
         const winner = await open('断线胜者恢复', 390, timeoutCheckpoint.players[0]);
@@ -229,7 +289,10 @@ export async function runForfeitBrowser({ timeoutCheckpoint } = {}) {
       }
       let pages = await table('叫分');
       await surrender(pages[0]); await verify(pages, 'bidding-surrender', [2, 3], 1, true);
+      for (const width of [390, 320]) await mobileLayout(pages[1], 'bidding-surrender-short-' + width, { width, height: 568, keyboard: true });
+      await pages[1].send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
       await pages[0].shot('forfeit-bidding-loser-desktop'); await pages[1].shot('forfeit-bidding-winner-390');
+      await repeatedSettlement(pages);
       await disposePages(pages);
 
       pages = await table('地主');
@@ -246,11 +309,12 @@ export async function runForfeitBrowser({ timeoutCheckpoint } = {}) {
       await mobileLayout(pages[2], 'non-quitting-teammate');
       await pages[2].shot('forfeit-non-quitting-teammate-loses-390'); await pages[0].shot('forfeit-landlord-winner-desktop');
       await disposePages(pages);
-      check('390px genuine tall settlements keep the full title reachable at scrollTop=0 and all 44px final actions reachable at the bottom', layoutFailures.length === 0, layoutFailures);
+      check('390px tall settlements and 390/320x568px short screens keep titles reachable, native keyboard scrolling usable, and all 44px footer actions fixed and visible', layoutFailures.length === 0, layoutFailures);
       // Keep every original scenario/layout assertion active before reporting new metadata regressions.
       evidence.runtimeErrorsBeforeMetadataGate = [...browser.errors]; save();
       assert.equal(browser.errors.length, 0, 'No script or console error may be hidden by the new metadata gate');
       check('terminal metadata uses the real DOUDIZHU footer and preserves OVER results/status after genuine reconnect or surrender', metadataFailures.length === 0, metadataFailures);
+      check('a genuinely scrolled settlement returns to the title after three rematch votes, a new GAME_START and a second surrender', scrollResetFailures.length === 0, scrollResetFailures);
     } catch (error) { evidence.failed = true; evidence.error = error.stack || String(error); throw error; }
     finally { evidence.finishedAt = new Date().toISOString(); save(); }
   });

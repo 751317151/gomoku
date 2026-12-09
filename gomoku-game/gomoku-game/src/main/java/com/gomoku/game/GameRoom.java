@@ -1717,7 +1717,9 @@ public class GameRoom {
             if (engine.isOver()) {
                 // 退出也会产生终局局面，先按各自视角同步最终状态，再展示结算。
                 if (engine instanceof LiarsDiceEngine || engine instanceof BombCatEngine
-                        || engine instanceof UnoBattleEngine || engine instanceof DoudizhuEngine) {
+                        || engine instanceof UnoBattleEngine || engine instanceof DoudizhuEngine
+                        || engine instanceof HighCardEngine || engine instanceof DiceRaceEngine
+                        || engine instanceof GemAuctionEngine) {
                     broadcastMove(player, -1, -1, true);
                 }
                 endGameByEngine();

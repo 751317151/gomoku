@@ -41,8 +41,8 @@ class Browser {
       this.socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     });
   }
-  async page(token) {
-    const { targetId } = await this.send('Target.createTarget', { url: 'about:blank' }); this.targets.push(targetId);
+  async page(token, browserContextId) {
+    const { targetId } = await this.send('Target.createTarget', { url: 'about:blank', ...(browserContextId ? { browserContextId } : {}) }); this.targets.push(targetId);
     const { sessionId } = await this.send('Target.attachToTarget', { targetId, flatten: true });
     const page = new Page(this, sessionId); this.pages.push(page); await page.send('Runtime.enable'); await page.send('Page.enable');
     await page.send('Page.addScriptToEvaluateOnNewDocument', { source:
@@ -51,7 +51,7 @@ class Browser {
       + 'try{const m=JSON.parse(data);if(m.type==="JOIN")window.__joins.push({type:m.type,gameType:m.gameType});}catch(_){}return nativeSend.call(this,data);};'
     });
     await page.viewport(1280); await page.send('Page.navigate', { url: this.app });
-    await until(() => page.eval('typeof joinGame==="function"&&restoreAccountDone'), '页面脚本就绪'); return page;
+    await until(() => page.eval('typeof joinGame==="function"&&restoreAccountDone'), '页面脚本就绪', 30000); return page;
   }
 }
 class Page {

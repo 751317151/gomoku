@@ -1,5 +1,17 @@
 # 进度记录
 
+## 2026-12-09：结算操作稳定性与同时行动玩法终局同步 v173
+
+- 结算页拆成可滚动详情与固定操作区。真实奖励、任务和名片异步返回不再挪动按下中的按钮；所有结算操作至少44px。详情保留短内容居中、长内容从顶部可达，并提供可聚焦的滚动区域；展示后再重置滚动，避免三人重开后仍保留上一局偏移。缓存同步为173/shell105。
+- 比大小、骰子竞速、宝石拍卖复用现有按接收者裁剪的最终 GAME_MOVE 广播，先同步终局再 GAME_OVER。显式离开的席位不再接收广播，尚有两席时继续对局；公共结算不放入任一玩家私有view。比大小原有退出历史仍计1次行动，另两款不增加行动或序号。
+- 新增 SimultaneousForfeitRoomTest 的18项房间回归，覆盖认输、离开、单席计时超时、三人先继续后终局、未揭晓私密选择、正常终局、观众、重连和重复结算。最初15项旧码红测中12项退出终局失败、3项正常终局通过；补3项超时后新类18/18，相关15类合计107项通过。红绿日志与冻结XML保存在 target/simultaneous-forfeit-*。
+- 完整项目门禁 scripts/verify-project.ps1 -InProcessTests -SkipDocker 退出0：123类/1,137项Java，失败/错误/跳过均0。最后的滚动复位顺序修改后，重新通过139份JS/mjs语法和八份VM回归（23/15/29/560/58/40/76/92）；Docker按参数跳过，本机sh不在PATH，未计为通过。
+- 异步按钮专项使用同字节脚本和真实飞行棋服务，只延迟真实奖励/名片响应：v172在390px按钮下移约41px并使原位置松开点击落空，另有320px位置变化和桌面43px按钮，共4项产品失败；最终包10/10。证据 target/v173-settlement-actions-red-r3/ 与 target/v173-settlement-actions-final-green/，均含JAR/脚本哈希及几何记录。
+- 独立审查发现隐藏结算时设置scrollTop不能清掉Chrome保存的偏移；首候选包真实三票重开后再次认输仍停在scrollTop561，标题top=-537。该红测随后遇后台页面CDP超时，保留原证据，不称完整红测；最终脚本仅补两处bringToFront，原产品断言不变，差异记录在 target/v173-settlement-scroll-reset-red/scheduler-change.json。最终包斗地主13/13，覆盖三类认输、四组真实长结算、390/320×568短屏原生Home/End与固定操作、320×400真实重开复顶，证据 target/v173-doudizhu-settlement-final-green/。
+- 最终包独立HTTP/WebSocket审查6场景/440检查通过：三款两人认输与观众、三人离开继续再认输、逐席真实原会话重连、在线与SYNC完整view相等、计数和私密字段边界。证据 target/v173-simultaneous-network-green/audit.json；初轮名字截断导致的测试断言错误单列，改取权威view.name后重跑，不作为产品红灯。
+- 同一最终包房内复盘29/29、房内与公开存档控件37/37通过，证据 target/v173-room-replay-final-green/ 与 target/v173-replay-controls-final-green/；两套及结算专项均无浏览器/控制台错误。
+- 最终冻结包 target/v173-release-verified-r2.jar，38,225,996 bytes，SHA-256 1378023C34FEF593E29428DE6E85EBBF54CDB0D23407D59CD005BEF9A0680F00；17静态文件与源码/classes/JAR一致，188应用class与编译输出一致，见 target/v173-final-build-provenance.json。独立查看320px短屏顶部/底部及桌面关键截图；本地结果验证交互和协议，不代表真人留存或公网性能。持续改进目标保持进行，后续继续复核其余玩法的终局、观战与重连交互。
+
 ## 2026-12-08：房内与公开存档复盘控制一致性 v172
 
 - 复盘手动定位统一先停止播放：上一步、下一步、原生 Home/End、方向键和滑杆输入都会保留用户选中的帧，不再被旧定时器继续推进。播放到末帧后在同一 tick 停止，按钮恢复为“播放复盘”；从末帧再次播放仍从第 0 帧开始。

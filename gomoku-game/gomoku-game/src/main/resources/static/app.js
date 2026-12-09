@@ -3904,8 +3904,10 @@ function handleGameOver(msg) {
   // 重画一次，让回合提示与手牌可用性跟着 gameState=OVER 一起失效。
   if (mod().html) drawBoard();
 
-  overlay.scrollTop = 0;
   overlay.classList.add('show');
+  overlay.scrollTop = 0;
+  const content = document.getElementById('gameover-content');
+  if (content) content.scrollTop = 0;
 
   // 结算成长反馈：先记下终局前的快照，等成长与任务都刷新后再对比，
   // 让玩家在结算页直接看到「这一局得到了什么」，而不是自己去翻面板。

@@ -858,19 +858,36 @@
     align-items: center;
     justify-content: flex-start;
     flex-direction: column;
-    gap: 20px;
+    gap: 16px;
     box-sizing: border-box;
     padding: 20px 12px;
-    overflow-y: auto;
+    overflow: hidden;
     z-index: 10;
     backdrop-filter: blur(6px);
   }
 
   #gameover-overlay.show { display: flex; }
-  /* 内容变高时（手机 + 玩法解释 + 奖励 + 重开进度）从顶部开始滚动，
-     内容较矮时仍保持垂直居中。auto 外边距在溢出时会归零，不会把顶部裁掉。 */
-  #gameover-overlay.show > .gameover-result { margin-top: auto; }
-  #gameover-overlay.show > .gameover-btns { margin-bottom: auto; }
+  /* 操作区独立于异步奖励与社交内容，按下按钮时加载完成也不会移走命中目标。 */
+  .gameover-content {
+    flex: 1 1 0;
+    min-height: 0;
+    width: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable both-edges;
+  }
+  .gameover-content:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+  .gameover-summary {
+    box-sizing: border-box;
+    min-height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 20px;
+    padding: 4px 0;
+  }
+  .gameover-summary > * { flex-shrink: 0; }
 
   .gameover-result {
     font-size: 2.5rem;
@@ -977,12 +994,18 @@
   .btn-restart:hover { background: var(--accent); color: var(--bg); }
 
   .gameover-btns {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    width: min(100%, 740px);
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
     gap: 12px;
-    margin-top: 4px;
+    margin-top: 0;
+    padding-top: 14px;
+    border-top: 1px solid rgba(212, 168, 67, .28);
   }
+  .gameover-btns > button { min-height: 44px; }
 
   /* 结算后可继续再开，也要能直接换玩法；两个出口都不能藏在浮层背后。 */
   .gameover-actions {
