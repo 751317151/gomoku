@@ -224,6 +224,27 @@ class CardBattleEngineTest {
     }
 
     @Test
+    void invalidEnemyMinionTargetDoesNotConsumeAttackOrAdvanceSequence() {
+        CardBattleEngine e = new CardBattleEngine(new Random(9));
+        e.putMinionForTest(1, CardBattleEngine.Card.KNIGHT);
+        e.putMinionForTest(2, CardBattleEngine.Card.FOOTMAN);
+        e.clearSummoningSicknessForTest(1);
+
+        assertTrue(e.attackableIndexes(1).contains(0));
+        assertEquals(0, e.getMoveSeq());
+        assertEquals(0, e.getMoveHistory().size());
+
+        assertFalse(e.attack(1, 0, -2), "除 -1 外的负目标不能伪装成敌方英雄");
+        assertFalse(e.attack(1, 0, 5), "不存在的敌方随从目标必须被拒绝");
+
+        assertEquals(0, e.getMoveSeq(), "非法目标不能消耗行动序号");
+        assertEquals(0, e.getMoveHistory().size(), "非法目标不能写入历史");
+        assertTrue(e.attackableIndexes(1).contains(0), "非法目标不能标记随从已攻击");
+        assertEquals(30, e.getHp(1), "非法目标不能改变攻击方生命");
+        assertEquals(30, e.getHp(2), "非法目标不能改变防守方生命");
+    }
+
+    @Test
     void chargeCanAttackImmediately() {
         CardBattleEngine e = new CardBattleEngine(new Random(9));
         e.putMinionForTest(1, CardBattleEngine.Card.ARCHER); // 弓箭手带冲锋

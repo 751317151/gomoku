@@ -658,6 +658,13 @@ public class CardBattleEngine implements GameEngine {
         if (!taunts.isEmpty() && !taunts.contains(targetIndex)) {
             return false; // 有嘲讽时不能打非嘲讽随从
         }
+        // 目标必须是敌方英雄（-1）或仍在场上的敌方随从。
+        // 所有目标校验都要在清效果、递增序号和标记攻击前完成；
+        // 否则一个越界 targetIndex 会先消耗随从的攻击次数，
+        // 但最终返回 false，造成客户端与服务端手数/状态永久错位。
+        if (targetIndex < -1 || (targetIndex >= 0 && targetIndex >= foe.board.size())) {
+            return false;
+        }
 
         lastEffects.clear();
         moveSeq++;
@@ -671,7 +678,6 @@ public class CardBattleEngine implements GameEngine {
             lastEffects.add(new int[]{foe.side, foe.hp});
             applyLifesteal(actor, attacker, dealt); // 打脸也能吸血
         } else {
-            if (targetIndex >= foe.board.size()) return false;
             Minion target = foe.board.get(targetIndex);
             // 双向伤害都走统一入口：圣盾可能吃掉其中一次
             int dealtToTarget = damageMinion(target, attacker.atk);

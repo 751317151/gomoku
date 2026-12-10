@@ -155,6 +155,13 @@ await check('Nonempty HTML reports, initial frame and escaped deck summaries sti
   assert.equal(state.nodes['rm-share'].style.display, 'none');
   context.rmSeek(0); assert.match(state.nodes['rm-rpg-log'].innerHTML, /还没有可回放的行动/);
 });
+await check('Card replay explains expanded cards and manual attack targets', async () => {
+  const expanded = context.replayActionText('CARD', [1, 22, 3]);
+  const attack = context.replayActionText('CARD', [2, 100, -1]);
+  assert.match(expanded, /骷髅战士/);
+  assert.match(attack, /敌方英雄/);
+  assert.doesNotMatch(attack, /行动 100/);
+});
 await check('HTTP errors show loading feedback', async () => {
   const state = prepare(null, { ok: false }); await open(); assert.deepEqual(state.alerts, ['对局记录加载失败']);
 });

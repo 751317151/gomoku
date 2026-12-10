@@ -2548,6 +2548,7 @@ function closeRules() {
 
 // Esc 关闭；点遮罩关闭；移动端底部按钮仍可操作，不锁滚动。
 document.addEventListener('keydown', function (e) {
+  if (trapProfileFocus(e)) return;
   if (trapMyReportsFocus(e)) return;
   if (e.key === 'Tab' && trapOnboardingFocus(e)) return;
   if (e.key === 'Escape') {
@@ -3989,6 +3990,47 @@ function handleGameChat(msg) {
 let myFriendCode = '';
 let profileRequest = 0;
 let profileCode = '';
+let profileReturnFocus = null;
+
+function profileFocusableElements() {
+  const modal = document.getElementById('profile-modal');
+  if (!modal) return [];
+  return [...modal.querySelectorAll(
+    'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'
+  )].filter(element => !element.closest('[hidden]') && element.getClientRects().length > 0
+      && getComputedStyle(element).visibility !== 'hidden');
+}
+
+function trapProfileFocus(event) {
+  const modal = document.getElementById('profile-modal');
+  if (!modal?.classList.contains('show')) return false;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    closePlayerProfile();
+    return true;
+  }
+  if (event.key !== 'Tab') return false;
+  const focusable = profileFocusableElements();
+  if (!focusable.length) {
+    event.preventDefault();
+    document.querySelector('.profile-close')?.focus({ preventScroll: true });
+    return true;
+  }
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  const activeIndex = focusable.indexOf(document.activeElement);
+  if (activeIndex < 0) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus({ preventScroll: true });
+  } else if (event.shiftKey && activeIndex === 0) {
+    event.preventDefault();
+    last.focus({ preventScroll: true });
+  } else if (!event.shiftKey && activeIndex === focusable.length - 1) {
+    event.preventDefault();
+    first.focus({ preventScroll: true });
+  }
+  return true;
+}
 
 /** 座位卡上的名片按钮：电脑与没有好友码的旧服务端不渲染。 */
 function seatProfileButton(player) {
@@ -4008,6 +4050,10 @@ function openPlayerProfile(code) {
   profileCode = normalized;
   const modal = document.getElementById('profile-modal');
   if (!modal) return;
+  if (!modal.classList.contains('show')) {
+    const active = document.activeElement;
+    profileReturnFocus = active && active !== document.body ? active : null;
+  }
   modal.classList.add('show');
   document.getElementById('profile-name').textContent = '玩家名片';
   document.getElementById('profile-sub').textContent = '加载中…';
@@ -4015,6 +4061,7 @@ function openPlayerProfile(code) {
   document.getElementById('profile-avatar').textContent = '…';
   document.getElementById('profile-body').dataset.playerId = '';
   document.getElementById('profile-body').innerHTML = '<div class="profile-loading">正在读取公开战绩…</div>';
+  document.querySelector('.profile-close')?.focus({ preventScroll: true });
   loadPlayerProfile(normalized);
 }
 
@@ -4035,6 +4082,23 @@ function closePlayerProfile() {
   const modal = document.getElementById('profile-modal');
   if (modal) modal.classList.remove('show');
   profileRequest++;
+  const returnFocus = profileReturnFocus;
+  profileReturnFocus = null;
+  if (returnFocus && document.contains(returnFocus) && !returnFocus.disabled
+      && returnFocus.getClientRects().length > 0 && typeof returnFocus.focus === 'function') {
+    returnFocus.focus({ preventScroll: true });
+    // Pointer activation on mobile browsers can apply the close button's native
+    // focus after its click handler. Restore after that default action, unless
+    // another flow (for example opening chat) has already moved focus elsewhere.
+    requestAnimationFrame(() => {
+      const closeButton = modal?.querySelector('.profile-close');
+      if ((document.activeElement === closeButton || document.activeElement === document.body)
+          && document.contains(returnFocus) && !returnFocus.disabled
+          && returnFocus.getClientRects().length > 0) {
+        returnFocus.focus({ preventScroll: true });
+      }
+    });
+  }
 }
 
 function loadPlayerProfile(code) {
@@ -6756,6 +6820,24 @@ function replayActionText(type, mv) {
     }
     if (mv[1] === 1) return '停牌（' + (mv[4] || 0) + ' 点）';
     return '退出本局';
+  }
+  if (type === 'CARD') {
+    // 卡牌历史只保存「出牌下标/攻击目标下标」，不保存当时的随从身份；
+    // 复盘只能解释权威记录里确实存在的目标，不能从当前牌桌倒推攻击者。
+    const cards = ['步兵', '弓箭手', '骑士', '守卫', '幼龙', '火球术', '治疗术', '横扫', '鼓舞',
+      '狂战士', '骨龙', '圣盾卫兵', '骷髅', '幼狼', '吸血鬼', '血族领主', '剑客', '刺客',
+      '持盾者', '战争泰坦', '死灵法师', '血皇后', '骷髅战士'];
+    if (mv[1] === 100) {
+      const target = Number.isInteger(mv[2]) ? mv[2] : -1;
+      return target < 0 ? '发动攻击：敌方英雄' : '发动攻击：敌方第 ' + (target + 1) + ' 个随从';
+    }
+    const card = cards[mv[1]];
+    if (card == null) return '打出卡牌 #' + mv[1];
+    if (mv[1] === 5) return '施放火球术（4 点伤害）';
+    if (mv[1] === 6) return '施放治疗术（恢复 ' + (mv[2] || 0) + ' 点）';
+    if (mv[1] === 7) return '施放横扫（命中 ' + (mv[2] || 0) + ' 个随从）';
+    if (mv[1] === 8) return '施放鼓舞（强化 +2/+2）';
+    return '打出 ' + card;
   }
   if (type === 'BOMB_CAT') {
     const names = ['拆弹器', '跳过', '攻击', '预知', '洗牌', '偷牌', '炸弹'];

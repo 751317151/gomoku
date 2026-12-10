@@ -708,12 +708,12 @@ public class GameRoom {
             logger.info("[AUDIT] end_turn roomId={} playerId={} seq={}",
                     roomId, player.getId(), engine.getMoveSeq());
 
+            // 自动攻击/疲劳可能在结束回合时直接终局，仍需先广播最终视图。
+            broadcastMove(player, -1, -1, true);
             if (engine.isOver()) {
                 endGameByEngine();
             } else {
                 currentPlayer = findPlayerByStone(engine.getCurrentTurn());
-                // 广播一手「空行动」把最新 view 推给双方（含换手后的状态）
-                broadcastMove(player, -1, -1, true);
                 if (currentPlayer != null && currentPlayer.isAi()) {
                     triggerAIMove();
                 }
@@ -743,15 +743,15 @@ public class GameRoom {
             CardBattleEngine card = (CardBattleEngine) engine;
             if (!card.attack(player.getStone(), minionIndex, targetIndex)) return false;
             touchActivity();
+            // 攻击也推进引擎手数；效果历史必须与 moveHistory 对齐，供终局回放还原最后一击。
+            moveEffectsHistory.add(new ArrayList<>(engine.getLastMoveEffects()));
 
             logger.info("[AUDIT] attack roomId={} playerId={} minion={} target={}",
                     roomId, player.getId(), minionIndex, targetIndex);
 
-            if (engine.isOver()) {
-                endGameByEngine();
-            } else {
-                broadcastMove(player, minionIndex, targetIndex, false);
-            }
+            // 最后一击也要先推送终局后的公开状态，再发送 GAME_OVER。
+            broadcastMove(player, minionIndex, targetIndex, false);
+            if (engine.isOver()) endGameByEngine();
             return true;
         } finally {
             lock.writeLock().unlock();
