@@ -1,5 +1,13 @@
 # 端到端冒烟脚本（真实 WebSocket 对局）
 
+## 海战与21点退出终局 v177
+
+应用目录打包后运行 `node --max-old-space-size=128 docs/smoke/smoke-ui-final-action-forfeit.mjs`。可用 `JAR_PATH` 指向冻结JAR、`OUT_DIR` 指定全新证据目录；未配置外部URL/CDP时，脚本自建独立服务、数据目录和Chrome，并关闭本次进程。
+
+真实1280px/390px双页面覆盖海战布船认输、完整部署并开火后离房、21点停牌后最后一席认输。验证隐藏信息、最终揭晓、权威手数/序号、观众MOVE→OVER、history/effects与存档，以及页面reload后仅发送持原会话的RECONNECT。空值标识字段与省略字段均视为已脱敏。`assertions.json` 保存业务检查，`shots/` 保存终局与恢复截图；访客凭证只在内存。
+
+Java定向运行 `mvn "-Dtest=FinalActionForfeitRoomTest,BattleshipEngineTest,BattleshipRoomPrivacyTest,BattleshipAITest,BlackjackRoomTest,BlackjackEngineTest" test`，53/53通过，其中新房间测试9项还覆盖计时超时和重复结算。最终同脚本旧包29通过/16失败、新包45/45；目录 `target/v177-browser-final-red/`、`target/v177-browser-final-green/`。完整门禁、冻结包哈希与早期脚本问题说明见根目录 `PROGRESS.md`。
+
 ## 卡牌结束回合复盘 v175
 
 卡牌棋谱将一次结束回合保存为 `[side, 101, automaticAttackCount]`，房间 effects 与 moveHistory 逐条对齐；文字复盘明确显示结束回合及其自动攻击次数。自动攻击造成的英雄伤害/吸血、亡语和回合抽牌疲劳继续写入当前行动 effects。相关单元与房间回归运行：`mvn "-Dtest=CardBattleEngineTest,CardBattleRoomTest" test`；生产复盘文案与房间复盘逻辑运行：`node docs/smoke/smoke-room-replay.mjs`。记录格式不改变既有出牌、手动攻击和旧记录解码。完整门禁和冻结包验证结果见根目录 `PROGRESS.md` v175。

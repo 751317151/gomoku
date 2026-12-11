@@ -1,5 +1,12 @@
 # 进度记录
 
+## 2026-12-11：海战与21点退出终局的最后一步 v177
+
+- 海战和21点引擎会把退出记入历史，房间原先在退出直接终局时跳过 `GAME_MOVE`，导致在线手数与序号比重连、存档少1。现在沿用逐接收者裁剪的最终行动广播，再发送 `GAME_OVER`；显式离房者不接收最终广播。海战退出结算和存档改为“退出对局，…获胜”，自然击沉获胜仍保留原描述。生产仅修改两个Java类，静态缓存保持175/shell107。
+- 新增9项房间回归，覆盖海战布船/开火与21点的认输、离房、计时超时，检查最终MOVE先于单次OVER、在线与SYNC视角/计数一致、history/effects对齐、存档原因与重复退出幂等。旧实现15项测试10失败，修复后相关6类53/53；完整项目门禁 `scripts/verify-project.ps1 -InProcessTests -SkipDocker` 通过，125类/1,155项Java零失败、错误或跳过。日志 `target/v177-project-verification.log`；其后仅修正浏览器脚本的就绪/重连与字段断言，并单独复查脚本语法。Docker按参数跳过，本机sh不在PATH。
+- 新增 `smoke-ui-final-action-forfeit.mjs`：独立1280px/390px Chrome身份、真实点击布船/开火/停牌/认输/离房、公开WebSocket观众，以及真实页面reload后持原会话RECONNECT。三个场景在最终同字节脚本中，旧v176包29通过/16产品失败，新包45/45通过且无脚本/控制台错误；终局前隐藏信息、最终揭晓、行动顺序、计数、存档和重连均核对。证据 `target/v177-browser-final-red/` 与 `target/v177-browser-final-green/`。早期确认框、双人房设置、重连入口和视角/空值断言问题独立保留，不计作产品红灯。归档接口允许清空的标识字段序列化为null，既有 `smoke-record.mjs` 同步接受null或省略字段。
+- 冻结包 `target/v177-final-action-verified.jar`，38,227,883 bytes，SHA-256 `C41A5E3A87BD075E0312918B6285BEFF2CDC95255E8A85CB0CB408786B2117FA`。188个应用class匹配编译输出，较旧包仅两个生产类变化；17份静态文件与源码/编译输出一致，较旧包无变化。修正空值断言后的既有存档脚本另在隔离包真实完成19手四子棋，验证列表、详情、ELO与战绩通过，日志 `target/v177-record-nullability-green/record.log`。构建与浏览器证据索引 `target/v177-final-verification.json`；查看三组桌面终局截图确认退出文案，手机页面状态由同场景断言覆盖。本轮未新增布局或留存结论，长期目标保持进行，后续继续沿真实游戏旅程检查其它玩法交互。
+
 ## 2026-12-11：公开复盘接口脱敏
 
 - 复查公开存档与玩家历史接口时发现，`/api/games/{id}` 和 `/api/player/{name}/games` 直接序列化完整参赛者对象，会把内部 `identityId` 与连接级 `playerId` 暴露给未认证请求。新增公开视图副本：保留棋谱、逐手效果、初始盘面、结果、ELO 与套牌信息，清除内部身份/会话标识；内部成长、好友和归档服务继续读取完整记录。

@@ -1724,7 +1724,8 @@ public class GameRoom {
                 if (engine instanceof LiarsDiceEngine || engine instanceof BombCatEngine
                         || engine instanceof UnoBattleEngine || engine instanceof DoudizhuEngine
                         || engine instanceof HighCardEngine || engine instanceof DiceRaceEngine
-                        || engine instanceof GemAuctionEngine) {
+                        || engine instanceof GemAuctionEngine || engine instanceof BattleshipEngine
+                        || engine instanceof BlackjackEngine) {
                     broadcastMove(player, -1, -1, true);
                 }
                 endGameByEngine();

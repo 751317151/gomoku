@@ -94,9 +94,27 @@ class BattleshipEngineTest {
         }
         assertTrue(game.isOver());
         assertEquals(attacker, game.getWinner());
+        assertTrue(game.getScoreSummary().contains("击沉敌方舰队"));
         assertTrue(view(game, attacker).containsKey("enemyFleet"));
         assertTrue(view(game, 0).containsKey("revealedFleets"));
         assertEquals(hits.size() * 2 - 1, game.getMoveCount() - 10);
+    }
+
+    @Test void forfeitSummaryDescribesDepartureInsteadOfClaimingTheFleetWasSunk() {
+        for (int side = 1; side <= 2; side++) {
+            BattleshipEngine game = new BattleshipEngine(new Random(7));
+            game.setPlayerName(1, "海战甲"); game.setPlayerName(2, "海战乙");
+            assertNull(game.getScoreSummary());
+            assertTrue(game.forfeit(side));
+            String loser = side == 1 ? "海战甲" : "海战乙";
+            String winner = side == 1 ? "海战乙" : "海战甲";
+            assertEquals(loser + " 退出对局，" + winner + " 获胜", game.getScoreSummary());
+            assertFalse(game.forfeit(side));
+            assertEquals(1, game.getMoveCount());
+            game.reset();
+            assertNull(game.getScoreSummary());
+            assertFalse(game.isOver());
+        }
     }
 
     @Test void publicSunkShipStateIsAccurateForNonFinalShipsAndAllViewers() {

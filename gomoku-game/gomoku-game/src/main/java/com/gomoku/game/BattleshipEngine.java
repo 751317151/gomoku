@@ -202,7 +202,12 @@ public final class BattleshipEngine implements GameEngine {
     @Override public int getCurrentTurn() { return turn; }
     @Override public boolean isOver() { return over; }
     @Override public Integer getWinner() { return winner; }
-    @Override public String getScoreSummary() { return over && winner != null ? nameOf(winner) + " 击沉敌方舰队" : null; }
+    @Override public String getScoreSummary() {
+        if (!over || winner == null) return null;
+        int loser = 3 - winner;
+        return forfeited[loser] ? nameOf(loser) + " 退出对局，" + nameOf(winner) + " 获胜"
+                : nameOf(winner) + " 击沉敌方舰队";
+    }
     @Override public List<int[]> getMoveHistory() { return copyRecords(history); }
     @Override public List<int[]> getLastMoveEffects() { return copyRecords(effects); }
     @Override public int getMoveCount() { return history.size(); }

@@ -145,7 +145,7 @@ async function httpJson(path) {
     if (!rec.ranked) problems.push('双真人局应标记 ranked=true');
     if (!rec.winnerName) problems.push('记录缺少胜者');
     if (rec.moveCount <= 0) problems.push('记录手数异常: ' + rec.moveCount);
-    if (rec.participants?.some(p => p.identityId !== undefined || p.playerId !== undefined)) {
+    if (rec.participants?.some(p => p.identityId != null || p.playerId != null)) {
       problems.push('公开列表泄露 participant identityId/playerId');
     }
 
@@ -161,7 +161,7 @@ async function httpJson(path) {
       if (!detail.moveEffects || detail.moveEffects.length !== moves.length) {
         problems.push('moveEffects 与棋谱长度不一致');
       }
-      if (detail.participants?.some(p => p.identityId !== undefined || p.playerId !== undefined)) {
+      if (detail.participants?.some(p => p.identityId != null || p.playerId != null)) {
         problems.push('公开详情泄露 participant identityId/playerId');
       }
       const ranked = detail.participants || [];
