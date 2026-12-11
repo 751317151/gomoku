@@ -163,7 +163,7 @@ public class GameApiController {
      */
     @GetMapping("/api/games/{id}")
     public ResponseEntity<GameRecord> getGame(@PathVariable String id) {
-        GameRecord record = recordService.getRecord(id);
+        GameRecord record = recordService.getPublicRecord(id);
         if (record == null) {
             return ResponseEntity.notFound().build();
         }
@@ -188,7 +188,7 @@ public class GameApiController {
     public List<GameRecord> getPlayerGames(
             @PathVariable String name,
             @RequestParam(required = false, defaultValue = "20") int limit) {
-        return recordService.getPlayerGames(name, clamp(limit));
+        return recordService.getPublicPlayerGames(name, clamp(limit));
     }
 
     private static int clamp(int limit) {

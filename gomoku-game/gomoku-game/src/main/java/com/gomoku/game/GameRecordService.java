@@ -401,6 +401,12 @@ public class GameRecordService {
         return list.stream().limit(Math.max(1, limit)).map(GameRecordService::stripMoves).collect(Collectors.toList());
     }
 
+    /** 按昵称公开的对局摘要不能携带用于内部关联的参赛者标识。 */
+    public synchronized List<GameRecord> getPublicPlayerGames(String playerName, int limit) {
+        return getPlayerGames(playerName, limit).stream()
+                .map(GameRecordService::publicView).collect(Collectors.toList());
+    }
+
     /**
      * 某玩家在指定游戏下的战绩汇总（只统计计分局，AI 局不计）
      * @return { total, wins, losses, draws, winRate, elo, gameType }
@@ -780,6 +786,30 @@ public class GameRecordService {
             logger.warn("对局记录读取失败 id={}", id, e);
             return null;
         }
+    }
+
+    /** 公开归档详情保留棋谱与战绩字段，但不暴露内部玩家键或持久身份 ID。 */
+    public GameRecord getPublicRecord(String id) {
+        return publicView(getRecord(id));
+    }
+
+    private static GameRecord publicView(GameRecord source) {
+        if (source == null) return null;
+        GameRecord copy = stripMoves(source);
+        copy.setMoveHistory(source.getMoveHistory() == null ? null : copyMoves(source.getMoveHistory()));
+        if (source.getMoveEffects() != null) {
+            List<List<int[]>> effects = new ArrayList<>();
+            for (List<int[]> effect : source.getMoveEffects()) {
+                effects.add(effect == null ? null : copyMoves(effect));
+            }
+            copy.setMoveEffects(effects);
+        }
+        copy.setInitialBoard(copyBoard(source.getInitialBoard()));
+        for (GameRecord.Participant participant : copy.getParticipants()) {
+            participant.setPlayerId(null);
+            participant.setIdentityId(null);
+        }
+        return copy;
     }
 
     /** 记录总数（内存索引范围） */

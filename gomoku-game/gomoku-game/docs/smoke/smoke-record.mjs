@@ -158,6 +158,9 @@ async function httpJson(path) {
       if (!detail.moveEffects || detail.moveEffects.length !== moves.length) {
         problems.push('moveEffects 与棋谱长度不一致');
       }
+      if (detail.participants?.some(p => p.identityId !== undefined || p.playerId !== undefined)) {
+        problems.push('公开详情泄露 participant identityId/playerId');
+      }
       const ranked = detail.participants || [];
       const eloSum = ranked.reduce((s, p) => s + (p.eloChange || 0), 0);
       console.log('[rec] ELO 变化合计:', eloSum,
