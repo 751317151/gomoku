@@ -1881,6 +1881,8 @@
     padding: 16px;
   }
 
+  .replay-modal-box.is-battleship-replay { max-width: 1040px; }
+
   .replay-modal-head {
     display: flex;
     justify-content: space-between;
@@ -2144,6 +2146,30 @@
     color: var(--text-dim);
   }
   .rm-rpg-log div:last-child { color: var(--text); }
+
+  .rm-battleship-replay { width: min(980px, 100%); display: flex; flex-direction: column; gap: 12px; }
+  .rm-bs-status { padding: 9px 12px; border: 1px solid #49636b; border-radius: 7px; background: #102a35; color: #f2d28b; font-size: .8rem; }
+  .rm-bs-fleets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+  .rm-bs-seas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .rm-bs-sea { min-width: 0; padding: 10px; border: 1px solid #314e58; border-radius: 9px; background: rgba(8,24,33,.72); }
+  .rm-bs-sea-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .rm-bs-sea-head h3 { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #e9e0c7; font: 700 .86rem Georgia,'Songti SC',serif; }
+  .rm-bs-sea-head span { color: #9db4b7; font-size: .65rem; }
+  .rm-bs-grid { display: grid; grid-template-columns: repeat(11, minmax(0, 1fr)); gap: 2px; width: 100%; aspect-ratio: 1; }
+  .rm-bs-axis { display: flex; justify-content: center; align-items: center; min-width: 0; color: #9fb3b5; font: 600 clamp(.48rem, 1.1vw, .66rem) monospace; }
+  .rm-bs-axis:first-child { border-right: 1px solid #324e56; border-bottom: 1px solid #324e56; }
+  .rm-bs-cell { display: flex; align-items: center; justify-content: center; min-width: 0; min-height: 0; aspect-ratio: 1; border: 1px solid rgba(116,157,162,.22); border-radius: 2px; color: transparent; background: linear-gradient(145deg,#19404a,#14323e); font-size: clamp(.48rem, 1.05vw, .76rem); line-height: 1; }
+  .rm-bs-cell.has-ship { color: #e2dfcc; background: linear-gradient(145deg,#60726a,#3e514c); }
+  .rm-bs-cell.is-hit { border-color: #e59470; color: #ffe1c5; background: #8e493e; }
+  .rm-bs-cell.is-miss { color: #8bc4d1; background: #17313d; }
+  .rm-bs-cell.is-sunk-ship { box-shadow: inset 0 0 0 1px #ef9a73; }
+  .rm-bs-legend { display: flex; flex-wrap: wrap; gap: 9px 14px; color: #aebfbe; font-size: .68rem; }
+  .rm-bs-legend b { display: inline-flex; width: 18px; justify-content: center; font-style: normal; }
+  .rm-bs-legend .is-hit { color: #ffc39d; }
+  .rm-bs-legend .is-miss { color: #8bc4d1; }
+  .rm-bs-legend .has-ship { color: #d7d1b9; }
+  .rm-bs-log { width: auto; max-height: 150px; }
+  .replay-modal-box.is-battleship-replay .replay-modal-ctrl { position: sticky; bottom: -16px; z-index: 2; padding: 9px 0 2px; border-top: 1px solid var(--border); background: var(--surface); }
 
   /* === 卡牌对战面板 === */
   /* 与 RPG 面板同样与画布互斥；卡牌元素多，纵向排布 + 横向滚动的手牌区 */
@@ -3796,5 +3822,8 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
   .battleship-seas { grid-template-columns:minmax(0,1fr); }
   .battleship-grid { max-width:420px; margin-inline:auto; gap:3px; }
   .bs-fleet-player { padding:9px; }
+  .rm-bs-seas { grid-template-columns:minmax(0,1fr); }
+  .rm-bs-grid { max-width:420px; margin-inline:auto; gap:3px; }
+  .rm-bs-fleets { grid-template-columns:minmax(0,1fr); }
 }
 @media(prefers-reduced-motion:reduce) { .battleship-sea,.bs-cell { transition:none; } }

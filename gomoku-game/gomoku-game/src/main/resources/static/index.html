@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="棋战大厅">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=178">
+<link rel="stylesheet" href="style.css?v=179">
 </head>
 <body>
 
@@ -470,6 +470,16 @@
       <canvas id="rm-canvas"></canvas>
       <!-- 非棋盘玩法（回合制对战）的复盘：没有盘面，用文字战报回放 -->
       <div class="rm-rpg-log" id="rm-rpg-log" style="display:none"></div>
+      <section class="rm-battleship-replay" id="rm-battleship-replay" style="display:none" aria-label="海战复盘">
+        <div class="rm-bs-status" id="rm-bs-status" role="status" aria-live="polite"></div>
+        <div class="rm-bs-fleets" id="rm-bs-fleets" aria-label="舰队战况"></div>
+        <div class="rm-bs-seas">
+          <section class="rm-bs-sea"><div class="rm-bs-sea-head"><h3 id="rm-bs-player-1"></h3><span>己方海域 · 受击记录</span></div><div class="rm-bs-grid" id="rm-bs-grid-1" role="grid" aria-labelledby="rm-bs-player-1"></div></section>
+          <section class="rm-bs-sea"><div class="rm-bs-sea-head"><h3 id="rm-bs-player-2"></h3><span>己方海域 · 受击记录</span></div><div class="rm-bs-grid" id="rm-bs-grid-2" role="grid" aria-labelledby="rm-bs-player-2"></div></section>
+        </div>
+        <div class="rm-bs-legend"><span><b class="is-hit">✦</b>命中</span><span><b class="is-miss">·</b>落空</span><span><b class="has-ship">◆</b>舰位（终局揭晓）</span></div>
+        <div class="rm-rpg-log rm-bs-log" id="rm-bs-log" aria-label="海战行动记录"></div>
+      </section>
     </div>
     <div class="replay-modal-ctrl">
       <button class="btn-outline" aria-label="上一步" onclick="rmStep(-1)">|&lt;</button>
@@ -1054,16 +1064,16 @@
 
 </main>
 
-  <script src="js/games.js?v=178"></script>
-  <script src="js/hidden-info-games.js?v=178"></script>
-  <script src="js/protocol-codec.js?v=178"></script>
-  <script src="js/lobby-games.js?v=178"></script>
-  <script src="js/lobby-leaderboard.js?v=178"></script>
-  <script src="js/lobby-history.js?v=178"></script>
-  <script src="js/room-waiting.js?v=178"></script>
-  <script src="js/high-card.js?v=178"></script>
-  <script src="js/blackjack.js?v=178"></script>
-  <script src="js/account.js?v=178"></script>
-  <script src="app.js?v=178"></script>
+  <script src="js/games.js?v=179"></script>
+  <script src="js/hidden-info-games.js?v=179"></script>
+  <script src="js/protocol-codec.js?v=179"></script>
+  <script src="js/lobby-games.js?v=179"></script>
+  <script src="js/lobby-leaderboard.js?v=179"></script>
+  <script src="js/lobby-history.js?v=179"></script>
+  <script src="js/room-waiting.js?v=179"></script>
+  <script src="js/high-card.js?v=179"></script>
+  <script src="js/blackjack.js?v=179"></script>
+  <script src="js/account.js?v=179"></script>
+  <script src="app.js?v=179"></script>
 </body>
 </html>

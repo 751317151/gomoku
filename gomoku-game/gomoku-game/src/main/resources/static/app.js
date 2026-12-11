@@ -5023,6 +5023,7 @@ let rmInitialBoard = null; // 随机开局玩法（暗棋）的开局盘面
 let rmTerminalInactiveSides = null; // 新版记录中的公开终局离场席位；旧记录为空
 let rmGameType = 'GOMOKU';
 let rmPlayerCount = 2;
+let rmPlayerNames = [];
 let rmShareId = null;
 let rmIndex = 0;
 let rmTimer = null;
@@ -5055,6 +5056,7 @@ const GAME_TYPE_LABEL = {
   ,DICE_RACE: '骰子竞速'
   ,GEM_AUCTION: '宝石拍卖'
   ,LIARS_DICE: '骰盅吹牛'
+  ,BATTLESHIP: '海战'
 };
 
 function gameTypeLabel(type) {
@@ -6670,6 +6672,11 @@ function openRecordReplay(id, gameType) {
       rmInitialBoard = Array.isArray(rec.initialBoard) ? rec.initialBoard : null;
       rmGameType = rec.gameType || gameType || 'GOMOKU';
       rmPlayerCount = rec.participants?.length || 2;
+      rmPlayerNames = [1, 2].map(side => {
+        const participants = rec.participants || [];
+        const player = participants.find(item => Number(item?.stone) === side) || participants[side - 1];
+        return String(player?.name || '');
+      });
       rmTerminalInactiveSides = Array.isArray(rec.terminalInactiveSides)
         ? [...new Set(rec.terminalInactiveSides.filter(side => Number.isInteger(side) && side > 0 && side <= rmPlayerCount))]
         : null;
@@ -6706,11 +6713,9 @@ function openRecordReplay(id, gameType) {
       // 否则 replays 会因为「canvasSize 不是函数」抛异常、整个弹窗打不开。
       const mc = window.GameModules[rmGameType];
       const cvs = document.getElementById('rm-canvas');
-      const rpgLogEl = document.getElementById('rm-rpg-log');
       const isHtmlModule = !!(mc && mc.html);
-      // 非棋盘玩法没有盘面：隐藏画布、改用文字战报
-      if (cvs) cvs.style.display = isHtmlModule ? 'none' : '';
-      if (rpgLogEl) rpgLogEl.style.display = isHtmlModule && !completeEmpty ? 'block' : 'none';
+      const isBattleship = rmGameType === 'BATTLESHIP';
+      configureRecordReplayPresentation(isHtmlModule, isBattleship, completeEmpty);
       if (mc && cvs && !isHtmlModule) {
         const w = mc.canvasWidth ? mc.canvasWidth() : (mc.canvasSize ? mc.canvasSize() : 0);
         const h = mc.canvasHeight ? mc.canvasHeight() : (mc.canvasSize ? mc.canvasSize() : 0);
@@ -6738,6 +6743,17 @@ function openRecordReplay(id, gameType) {
       rmDraw();
     })
     .catch(() => alert('对局记录加载失败'));
+}
+
+function configureRecordReplayPresentation(isHtmlModule, isBattleship, completeEmpty) {
+  const cvs = document.getElementById('rm-canvas');
+  const rpgLogEl = document.getElementById('rm-rpg-log');
+  const battleshipReplayEl = document.getElementById('rm-battleship-replay');
+  const replayBox = document.querySelector?.('.replay-modal-box');
+  if (cvs) cvs.style.display = isHtmlModule ? 'none' : '';
+  if (rpgLogEl) rpgLogEl.style.display = isHtmlModule && !completeEmpty && !isBattleship ? 'block' : 'none';
+  if (battleshipReplayEl) battleshipReplayEl.style.display = isBattleship ? 'flex' : 'none';
+  if (replayBox) replayBox.classList.toggle('is-battleship-replay', isBattleship);
 }
 
 function stopRecordReplayPlayback() {
@@ -6776,6 +6792,19 @@ function copyReplayShare() {
 /** 把各玩法的历史编码翻译成可读行动（新玩法不再显示「行动 0」） */
 function replayActionText(type, mv) {
   if (!mv) return '';
+  if (type === 'BATTLESHIP') {
+    const shipNames = ['航母', '战列舰', '巡洋舰', '潜艇', '驱逐舰'];
+    if (mv[1] === 100) return '完成秘密布舰，舰位保密';
+    if (mv[1] === -1) return '退出本局';
+    if (mv[1] === 0 && Number.isInteger(mv[2]) && mv[2] >= 0 && mv[2] < 10
+      && Number.isInteger(mv[3]) && mv[3] >= 0 && mv[3] < 10) {
+      const coordinate = String.fromCharCode(65 + mv[2]) + (mv[3] + 1);
+      const result = mv[4] === 2 ? '命中' : mv[4] === 1 ? '落空' : '射击';
+      const sunk = mv[6] === 1 && Number.isInteger(mv[5]) ? shipNames[mv[5]] : '';
+      return coordinate + ' · ' + result + (sunk ? ' · 击沉 ' + sunk : '');
+    }
+    return '海战行动';
+  }
   if (type === 'LIARS_DICE') {
     if (mv[1] === 0) return '第 ' + mv[2] + ' 轮叫注：至少 ' + mv[3] + ' 个 ' + mv[4] + ' 点';
     if (mv[1] === 2) return '退出本局，本轮叫注作废；全桌剩 ' + mv[3] + ' 颗骰子';
@@ -6923,6 +6952,107 @@ function replayActionText(type, mv) {
   return '';
 }
 
+function drawBattleshipRecordReplay() {
+  const names = [null, rmPlayerNames[0] || '玩家一', rmPlayerNames[1] || '玩家二'];
+  const makeGrid = fill => Array.from({ length: 10 }, () => Array(10).fill(fill));
+  const fleets = [null, makeGrid(-1), makeGrid(-1)];
+  const incoming = [null, makeGrid(0), makeGrid(0)];
+  const sunkShips = [null, Array(5).fill(false), Array(5).fill(false)];
+  const placed = [0, 0, 0];
+  const shots = [0, 0, 0];
+  const hits = [0, 0, 0];
+  const shipNames = ['航母', '战列舰', '巡洋舰', '潜艇', '驱逐舰'];
+  const shipLengths = [5, 4, 3, 3, 2];
+  let deployments = 0;
+  for (let i = 0; i < rmIndex; i++) {
+    const move = rmMoves[i];
+    if (!Array.isArray(move)) continue;
+    const side = Number(move[0]);
+    if (side !== 1 && side !== 2) continue;
+    if (move[1] === 100) {
+      const row = Number(move[2]), col = Number(move[3]), orientation = Number(move[4]), ship = Number(move[5]);
+      const length = shipLengths[ship];
+      if (!Number.isInteger(row) || !Number.isInteger(col) || !length || ![1, 2].includes(orientation)) continue;
+      const cells = Array.from({ length }, (_, offset) => [row + (orientation === 2 ? offset : 0), col + (orientation === 1 ? offset : 0)]);
+      if (cells.some(([r, c]) => r < 0 || r >= 10 || c < 0 || c >= 10 || fleets[side][r][c] >= 0)) continue;
+      for (const [r, c] of cells) fleets[side][r][c] = ship;
+      placed[side]++;
+      deployments++;
+      continue;
+    }
+    if (move[1] !== 0) continue;
+    const row = Number(move[2]), col = Number(move[3]), result = Number(move[4]);
+    if (!Number.isInteger(row) || row < 0 || row >= 10 || !Number.isInteger(col) || col < 0 || col >= 10 || ![1, 2].includes(result)) continue;
+    incoming[3 - side][row][col] = result;
+    shots[side]++;
+    if (result === 2) hits[side]++;
+    if (move[6] === 1 && Number.isInteger(move[5]) && move[5] >= 0 && move[5] < shipNames.length) sunkShips[3 - side][move[5]] = true;
+  }
+
+  const terminalFrame = rmIndex === rmMoves.length;
+  const totalShots = shots[1] + shots[2];
+  const status = document.getElementById('rm-bs-status');
+  if (status) status.textContent = terminalFrame
+    ? '终局 · 共 ' + totalShots + ' 次射击 · 双方舰队已揭晓'
+    : totalShots ? '交战进行中 · 第 ' + totalShots + ' 次射击后 · 舰位仍保密'
+      : deployments ? '秘密布舰阶段 · ' + deployments + ' 次部署行动 · 舰位仍保密' : '布舰阶段 · 尚无行动 · 舰位保密';
+
+  const fleetEl = document.getElementById('rm-bs-fleets');
+  if (fleetEl) fleetEl.innerHTML = [1, 2].map(side => {
+    const badges = terminalFrame ? shipNames.map((name, ship) => {
+      const exists = placed[side] >= ship + 1;
+      const state = sunkShips[side][ship] ? '已击沉' : exists ? '存活' : '未部署';
+      const css = sunkShips[side][ship] ? 'is-sunk' : exists ? 'is-afloat' : 'is-pending';
+      return '<span class="bs-fleet-ship ' + css + '" aria-label="' + name + '：' + state + '">' + name + ' · ' + state + '</span>';
+    }).join('') : '<span class="bs-fleet-ship is-unknown">舰位保密 · 终局揭晓</span>';
+    return '<article class="bs-fleet-player"><div><strong>' + escHtml(names[side]) + '</strong><span>'
+      + (terminalFrame ? placed[side] + ' / 5 艘已部署' : sunkShips[side].filter(Boolean).length + ' 艘已击沉 · ' + hits[3 - side] + ' 次受击')
+      + '</span></div><div class="bs-fleet-ships">' + badges + '</div></article>';
+  }).join('');
+
+  for (const side of [1, 2]) {
+    const title = document.getElementById('rm-bs-player-' + side);
+    if (title) title.textContent = names[side] + ' 的海域';
+    const grid = document.getElementById('rm-bs-grid-' + side);
+    if (!grid) continue;
+    let html = '<span class="rm-bs-axis" aria-hidden="true"></span>';
+    for (let col = 0; col < 10; col++) html += '<span class="rm-bs-axis" aria-hidden="true">' + (col + 1) + '</span>';
+    for (let row = 0; row < 10; row++) {
+      html += '<span class="rm-bs-axis" aria-hidden="true">' + String.fromCharCode(65 + row) + '</span>';
+      for (let col = 0; col < 10; col++) {
+        const ship = fleets[side][row][col];
+        const shot = incoming[side][row][col];
+        const revealedShip = terminalFrame && ship >= 0;
+        const hitSunkShip = shot === 2 && ship >= 0 && sunkShips[side][ship];
+        const classes = ['rm-bs-cell'];
+        if (revealedShip) classes.push('has-ship');
+        if (shot === 2) classes.push('is-hit');
+        if (shot === 1) classes.push('is-miss');
+        if (hitSunkShip) classes.push('is-sunk-ship');
+        const description = shot === 2 ? '命中' : shot === 1 ? '落空' : revealedShip ? '舰船' : '未搜索';
+        const shipText = revealedShip ? ' · ' + shipNames[ship] + (sunkShips[side][ship] ? '，已击沉' : '，存活') : '';
+        const symbol = shot === 2 ? '✦' : shot === 1 ? '·' : revealedShip ? '◆' : '';
+        html += '<span class="' + classes.join(' ') + '" role="gridcell" aria-label="' + String.fromCharCode(65 + row) + (col + 1) + '：' + description + shipText + '">' + symbol + '</span>';
+      }
+    }
+    grid.innerHTML = html;
+  }
+
+  const log = document.getElementById('rm-bs-log');
+  if (log) {
+    const lines = [];
+    for (let i = 0; i < rmIndex; i++) {
+      const move = rmMoves[i];
+      if (!Array.isArray(move) || (Number(move[0]) !== 1 && Number(move[0]) !== 2)) continue;
+      const text = replayActionText('BATTLESHIP', move);
+      const player = names[Number(move[0])];
+      lines.push('<div' + (i === rmIndex - 1 ? ' class="is-current"' : '') + '>' + (i + 1) + '. ' + escHtml(player) + ' ' + escHtml(text) + '</div>');
+    }
+    log.innerHTML = lines.join('') || '<div>还没有可回放的行动</div>';
+    log.scrollTop = log.scrollHeight;
+  }
+}
+
 /** 按 rmIndex 重建盘面 */
 function rmDraw() {
   const m = window.GameModules[rmGameType];
@@ -6931,6 +7061,14 @@ function rmDraw() {
 
   // 非棋盘玩法：用文字战报代替盘面，{side, action, value} 直接翻译成人话
   if (m.html) {
+    if (rmGameType === 'BATTLESHIP') {
+      drawBattleshipRecordReplay();
+      const slider = document.getElementById('rm-slider');
+      if (slider) slider.value = rmIndex;
+      const stepText = document.getElementById('rm-step-text');
+      if (stepText) stepText.textContent = rmIndex + '/' + rmMoves.length;
+      return;
+    }
     const logEl = document.getElementById('rm-rpg-log');
     if (logEl) {
       const labels = m.actionLabels || [];

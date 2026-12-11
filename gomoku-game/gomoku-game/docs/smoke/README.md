@@ -1,5 +1,9 @@
 # 端到端冒烟脚本（真实 WebSocket 对局）
 
+## 海战公开存档逐帧复盘 v179
+
+运行 node --max-old-space-size=128 docs/smoke/smoke-ui-battleship-replay.mjs。隔离打包服务配合浏览器，验证公开存档双海域与舰队终局揭晓、布舰和中间帧隐私、命中/落空坐标、Home/End/滑杆/播放/暂停、倒退撤销未来信息、390px 手机布局与控件可达性，并确认其它 HTML 玩法仍用原文字战报。截图和运行结果写入独立 target/ui-battleship-replay-* 目录。生产回归 smoke-record-replay-empty.mjs 将海战逐帧保密及席位映射检查纳入默认项目门禁。
+
 ## 结算指南与海战真实终局 v178
 
 应用目录运行 `node docs/smoke/smoke-settlement-reasons.mjs`，执行生产结算原因函数、实际调用片段、指南表与24种玩法目录；覆盖退出归因、正常胜负回退、每种玩法指南完整性、海战语义和未知玩法中性提示。已加入默认项目门禁和CI；可用 `APP_SOURCE` 指向冻结app.js、`OUT_DIR` 保存独立报告。旧实现51通过/3失败，最终54/54。

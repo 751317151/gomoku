@@ -34,13 +34,14 @@ function prepare(record, { ok = true, missingNodes = false } = {}) {
   const node = () => ({ style: {}, disabled: false, textContent: '', innerHTML: '', attributes: {}, getContext: () => ({}),
     setAttribute(name, value) { this.attributes[name] = String(value); },
     getAttribute(name) { return this.attributes[name] ?? null; },
-    classList: { shown: false, add() { this.shown = true; }, remove() { this.shown = false; }, contains() { return this.shown; } } });
-  const nodes = Object.fromEntries(['rm-share', 'rm-title', 'rm-sub', 'rm-canvas', 'rm-rpg-log', 'rm-play-btn', 'rm-slider', 'rm-step-text', 'replay-modal'].map(id => [id, node()]));
+    classList: { shown: false, add() { this.shown = true; }, remove() { this.shown = false; }, contains() { return this.shown; }, toggle(_name, value) { this.shown = Boolean(value); return this.shown; } } });
+  const nodes = Object.fromEntries(['rm-share', 'rm-title', 'rm-sub', 'rm-canvas', 'rm-rpg-log', 'rm-battleship-replay', 'rm-bs-status', 'rm-bs-fleets', 'rm-bs-grid-1', 'rm-bs-grid-2', 'rm-bs-player-1', 'rm-bs-player-2', 'rm-bs-log', 'rm-play-btn', 'rm-slider', 'rm-step-text', 'replay-modal'].map(id => [id, node()]));
+  const replayBox = node();
   const controls = [node(), nodes['rm-play-btn'], node(), nodes['rm-slider']];
   Object.assign(context, {
     rmMoves: [], rmEffects: [], rmInitialBoard: null, rmTerminalInactiveSides: null, rmGameType: 'GOMOKU',
     rmPlayerCount: 2, rmShareId: null, rmIndex: 0, rmTimer: null, rmPlaying: false, rmReplayEmpty: false, RM_SPEED: 350,
-    document: { getElementById: id => missingNodes && id !== 'replay-modal' ? null : nodes[id], querySelectorAll: () => missingNodes ? [] : controls },
+    document: { getElementById: id => missingNodes && id !== 'replay-modal' ? null : nodes[id], querySelectorAll: () => missingNodes ? [] : controls, querySelector: () => replayBox },
     fetch: async () => ({ ok, json: async () => record }), alert: text => alerts.push(text),
     gameTypeLabel: type => type, formatStamp: () => '2026-12-07',
     escHtml: text => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;'),
@@ -161,6 +162,25 @@ await check('Card replay explains expanded cards and manual attack targets', asy
   assert.match(expanded, /骷髅战士/);
   assert.match(attack, /敌方英雄/);
   assert.doesNotMatch(attack, /行动 100/);
+});
+await check('Battleship archive keeps deployments secret until terminal frame and restores fleet by seat', async () => {
+  const rec = record('BATTLESHIP', [[1, 100, 0, 0, 1, 0], [2, 100, 0, 0, 2, 0],
+    [1, 0, 0, 0, 2, 0, 1], [2, -1, 1]]);
+  rec.participants = [{ name: '海燕', stone: 2, result: 'LOSE' }, { name: '蓝鲸', stone: 1, result: 'WIN' }];
+  const state = prepare(rec); await open();
+  assert.equal(context.rmPlayerNames[0], '蓝鲸'); assert.equal(context.rmPlayerNames[1], '海燕');
+  assert.match(state.nodes['rm-bs-status'].textContent, /舰队已揭晓/);
+  assert.equal((state.nodes['rm-bs-grid-1'].innerHTML.match(/has-ship/g) || []).length, 5);
+  assert.equal((state.nodes['rm-bs-grid-2'].innerHTML.match(/has-ship/g) || []).length, 5);
+  assert.match(state.nodes['rm-bs-grid-2'].innerHTML, /A1：命中 · 航母，已击沉/);
+  context.rmSeek(2);
+  assert.match(state.nodes['rm-bs-status'].textContent, /舰位仍保密/);
+  assert.doesNotMatch(state.nodes['rm-bs-grid-1'].innerHTML + state.nodes['rm-bs-grid-2'].innerHTML, /has-ship/);
+  assert.doesNotMatch(state.nodes['rm-bs-log'].innerHTML, /A1/);
+  context.rmSeek(3);
+  assert.match(state.nodes['rm-bs-grid-2'].innerHTML, /A1：命中/);
+  assert.match(state.nodes['rm-bs-log'].innerHTML, /A1 · 命中/);
+  assert.doesNotMatch(state.nodes['rm-bs-grid-1'].innerHTML + state.nodes['rm-bs-grid-2'].innerHTML, /has-ship/);
 });
 await check('HTTP errors show loading feedback', async () => {
   const state = prepare(null, { ok: false }); await open(); assert.deepEqual(state.alerts, ['对局记录加载失败']);
