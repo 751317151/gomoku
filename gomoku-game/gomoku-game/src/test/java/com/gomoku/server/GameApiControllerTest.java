@@ -137,6 +137,13 @@ class GameApiControllerTest {
             MockMvc mockMvc = MockMvcBuilders.standaloneSetup(new GameApiController(
                     rooms, records, seasons, guests, recommendations, analytics)).build();
 
+            mockMvc.perform(get("/api/games"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[0].participants[0].name").value("PublicPlayer"))
+                    .andExpect(jsonPath("$[0].participants[0].eloChange").value(16))
+                    .andExpect(jsonPath("$[0].participants[0].identityId").doesNotExist())
+                    .andExpect(jsonPath("$[0].participants[0].playerId").doesNotExist());
+
             mockMvc.perform(get("/api/games/PUBLIC-PRIVACY-1"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.participants[0].name").value("PublicPlayer"))

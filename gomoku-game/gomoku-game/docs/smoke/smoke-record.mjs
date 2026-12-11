@@ -145,6 +145,9 @@ async function httpJson(path) {
     if (!rec.ranked) problems.push('双真人局应标记 ranked=true');
     if (!rec.winnerName) problems.push('记录缺少胜者');
     if (rec.moveCount <= 0) problems.push('记录手数异常: ' + rec.moveCount);
+    if (rec.participants?.some(p => p.identityId !== undefined || p.playerId !== undefined)) {
+      problems.push('公开列表泄露 participant identityId/playerId');
+    }
 
     // 2) 详情含棋谱
     try {
