@@ -1,5 +1,9 @@
 # 端到端冒烟脚本（真实 WebSocket 对局）
 
+## 卡牌结束回合复盘 v175
+
+卡牌棋谱将一次结束回合保存为 `[side, 101, automaticAttackCount]`，房间 effects 与 moveHistory 逐条对齐；文字复盘明确显示结束回合及其自动攻击次数。自动攻击造成的英雄伤害/吸血、亡语和回合抽牌疲劳继续写入当前行动 effects。相关单元与房间回归运行：`mvn "-Dtest=CardBattleEngineTest,CardBattleRoomTest" test`；生产复盘文案与房间复盘逻辑运行：`node docs/smoke/smoke-room-replay.mjs`。记录格式不改变既有出牌、手动攻击和旧记录解码。完整门禁和冻结包验证结果见根目录 `PROGRESS.md` v175。
+
 ## 固定结算操作、短屏与真实重开 v173
 
 应用目录打包后以独立输出目录运行：
@@ -569,7 +573,7 @@ java -jar target/gomoku-game-1.0-SNAPSHOT.jar --server.port=19000 --netty.port=1
 | `smoke-card-target.mjs` | 选目标法术校验 | 手牌都带 `needsTarget`；**缺目标被拒且不扣法力/手牌**；火球指定己方目标被拒；带合法目标出牌成功并造成 4 点伤害 |
 | `smoke-card-keywords.mjs` | 卡牌关键词视图校验 | 手牌都带 `desc`；场上每个随从都带 `taunt/charge/battlecry/deathrattle/canAttack` 五个布尔字段；多轮对局能抽到战吼/亡语卡（狂战士/骨龙） |
 | `smoke-nim-quiz.mjs` | 取石子 + 答题双端对局 | 取石子：初始 5/7/9、取子后该堆减少、超量被拒、走到终局带棋谱；答题：双方同题、**揭晓前不下发 `correctIndex`**、**揭晓前看不到对手 `choice`**、两人答完才揭晓、分数结算、答满 8 题结束（题库 42 题/6 主题，见 `QuizQuestionBankTest`） |
-| `smoke-card.mjs` | 卡牌对战双端对局（含隐藏信息） | 双方分配先后手；**己方能看见手牌、对手 `hand` 字段为 undefined（只给 `handCount`）**；起手必有可打牌；出牌推进；`action:-2` 手动攻击使敌方英雄掉血；`END_TURN` 交出行动权；整局在硬上限内收敛；终局数据不含 `"hand"` |
+| `smoke-card.mjs` | 卡牌对战双端对局（含隐藏信息） | 双方分配先后手；**己方能看见手牌、对手 `hand` 字段为 undefined（只给 `handCount`）**；起手必有可打牌；出牌推进；`action:-2` 手动攻击使敌方英雄掉血；`END_TURN` 交出行动权并以 101 编码进入棋谱；整局在硬上限内收敛；终局 `moveEffects` 与棋谱逐条对齐且结束回合保留自动攻击数；终局数据不含 `"hand"` |
 | `smoke-xiangqi-pvp.mjs` | 象棋 PvP 双端对局 | 两个连接走 `fromRow/fromCol` 协议；`scores[].eloChange` 非全零且双方互为相反数 |
 | `smoke-record.mjs` | 对局记录持久化 + 战绩查询 | 打完一局后：记录进 `/api/games` 索引、`ranked=true`、详情含与手数等长的棋谱与 `moveEffects`、ELO 双方和为 0、`/api/stats/player/{name}` 战绩正确、非法 ID 返回非 200（目录穿越防护） |
 | `smoke-record-restart.mjs` | **真实游客身份的完局→重启→资产一致** | 自带隔离目录和动态端口启动打包 jar；两个游客打完整局四子棋后，成长（经验/等级/成就）、竞技战绩/ELO、复盘棋谱一致；优雅重启后再次逐字比对，最近对局顺序不变，SQLite 索引存在。`JAVA_BIN`/`JAR_PATH`/`OUT_DIR` 可覆盖 |

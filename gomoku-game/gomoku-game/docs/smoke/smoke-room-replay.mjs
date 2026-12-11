@@ -22,7 +22,8 @@ const production = [slice('function deepCopyBoard(source) {', 'let cardAttackFro
   slice('function handleGameSync(msg) {', 'function handleGameStart(msg) {'),
   slice('function handleGameStart(msg) {', 'function showSurrenderBtn() {'),
   slice('function handleGameOver(msg) {', '/** 终局查询可能早于存档索引'),
-  slice('function enterReplay() {', 'let rmMoves =')].join('\n');
+  slice('function enterReplay() {', 'let rmMoves ='),
+  slice('function replayActionText(type, mv) {', '/** 按 rmIndex 重建盘面')].join('\n');
 const filename = 'app.js:room-replay';
 const context = createContext({ addEventListener() {} }); context.window = context;
 runInContext(catalog, context, { filename: 'games.js:room-replay' });
@@ -144,6 +145,10 @@ function check(label, test) {
   try { test(); cases.push({ label, passed: true }); }
   catch (error) { cases.push({ label, passed: false, error: error.message }); }
 }
+check('Card replay explains end-turn actions and automatic attack counts', () => {
+  assert.equal(run('replayActionText("CARD", [1, 101, 0])'), '结束回合');
+  assert.equal(run('replayActionText("CARD", [1, 101, 2])'), '结束回合，随从自动攻击 2 次');
+});
 
 for (const type of canvasTypes) check(type + ': complete zero-action GAME_OVER opens 0/0 and restores terminal display', () => {
   const state = prepare(type), terminal = plain(run('board')); finish([]); context.enterReplay();

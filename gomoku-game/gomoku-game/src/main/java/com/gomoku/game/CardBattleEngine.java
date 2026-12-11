@@ -49,6 +49,9 @@ public class CardBattleEngine implements GameEngine {
     public static final int HIST_SIDE = 0;
     public static final int HIST_ACTION = 1;
     public static final int HIST_VALUE = 2;
+    /** 历史中的攻击与结束回合动作编码，避开现有 0..22 卡牌下标。 */
+    public static final int HISTORY_ATTACK = 100;
+    public static final int HISTORY_END_TURN = 101;
 
     /** 自定义套牌必须正好这么多张 */
     public static final int DECK_SIZE = 30;
@@ -621,7 +624,9 @@ public class CardBattleEngine implements GameEngine {
         lastEffects.clear();
         moveSeq++;
 
-        autoAttack(actor);
+        int automaticAttackCount = autoAttack(actor);
+        // 回合结束是一个已接受的玩家动作；在终局早退前也必须先写入历史。
+        history.add(new int[]{side, HISTORY_END_TURN, automaticAttackCount});
         if (checkedOver()) return true;
 
         currentTurn = 3 - side;
@@ -700,9 +705,6 @@ public class CardBattleEngine implements GameEngine {
         checkFinished();
         return true;
     }
-
-    /** 历史里攻击行动的卡片编码（与真实卡牌下标区分开） */
-    public static final int HISTORY_ATTACK = 100;
 
     /**
      * 该法术是否需要玩家选择目标。
@@ -954,10 +956,12 @@ public class CardBattleEngine implements GameEngine {
      * 这里没做成独立指令，而是随「回合结束」自动结算 —— 保持行动空间只有「出牌」一种，
      * 前端交互与 RPG 技能栏同构，复用同一套按钮派发逻辑。
      */
-    private void autoAttack(PlayerState actor) {
+    private int autoAttack(PlayerState actor) {
         PlayerState foe = state(3 - actor.side);
+        int attackCount = 0;
         for (Minion m : actor.board) {
             if (!m.canAttack()) continue; // 召唤失调/已攻击的随从不出手
+            attackCount++;
             m.attacked = true;
 
             // 嘲讽优先：对方有嘲讽随从时必须先打它
@@ -982,6 +986,7 @@ public class CardBattleEngine implements GameEngine {
                 int dealt = Math.min(m.atk, foe.hp);
                 foe.hp = Math.max(0, foe.hp - m.atk);
                 log.add(m.card.getLabel() + " 对 " + foe.name + " 造成 " + dealt + " 点伤害");
+                lastEffects.add(new int[]{foe.side, foe.hp});
                 applyLifesteal(actor, m, dealt);
             }
         }
@@ -998,6 +1003,7 @@ public class CardBattleEngine implements GameEngine {
             foe.board.remove(m);
             onMinionDeath(foe, m);
         }
+        return attackCount;
     }
 
     /** 回合开始：法力 +1（上限 10）、重置随从攻击标记、抽 1 张 */
@@ -1080,6 +1086,7 @@ public class CardBattleEngine implements GameEngine {
             s.fatigue++;
             s.hp = Math.max(0, s.hp - s.fatigue);
             log.add(s.name + " 牌库已空，受到 " + s.fatigue + " 点疲劳伤害");
+            lastEffects.add(new int[]{s.side, s.hp});
             return;
         }
         s.hand.add(s.deck.remove(0));
@@ -1186,6 +1193,11 @@ public class CardBattleEngine implements GameEngine {
         for (Minion m : s.board) m.summonedThisTurn = false;
     }
 
+    void emptyDeckForTest(int side) {
+        PlayerState s = state(side);
+        if (s != null) s.deck.clear();
+    }
+
     /** 直接给某方塞一张牌并补足法力，用于稳定复现特定卡牌的行为 */
     void giveCardForTest(int side, Card card, int mana) {
         PlayerState s = state(side);
@@ -1218,16 +1230,9 @@ public class CardBattleEngine implements GameEngine {
         return endTurn(side);
     }
 
-    /** 测试用：绕过轮次校验直接换手，专供收敛性用例模拟超时 */
+    /** 测试用：通过真实结束回合路径模拟超时交出回合 */
     void forceEndTurnForTest() {
-        if (over) return;
-        int side = currentTurn;
-        PlayerState actor = state(side);
-        if (actor != null) autoAttack(actor);
-        if (checkedOver()) return;
-        currentTurn = 3 - side;
-        beginTurn(state(currentTurn));
-        checkFinished();
+        endTurn(currentTurn);
     }
 
     @Override

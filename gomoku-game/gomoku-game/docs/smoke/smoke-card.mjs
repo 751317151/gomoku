@@ -178,6 +178,12 @@ function assert(cond, label, extra) {
     let data = {};
     try { data = JSON.parse(over.data); } catch {}
     assert(Array.isArray(data.moveHistory) && data.moveHistory.length > 0, '带回放棋谱', data.moveHistory && data.moveHistory.length);
+    assert(Array.isArray(data.moveEffects) && data.moveEffects.length === data.moveHistory.length,
+      '终局回放行动与效果逐条对齐', { history: data.moveHistory?.length, effects: data.moveEffects?.length });
+    const endTurns = (data.moveHistory || []).filter(mv => Array.isArray(mv) && mv[1] === 101);
+    assert(endTurns.length > 0, '终局棋谱记录结束回合行动', endTurns);
+    assert(endTurns.every(mv => mv.length === 3 && Number.isSafeInteger(mv[2]) && mv[2] >= 0),
+      '结束回合保留非负自动攻击次数', endTurns);
     // 终局数据里不应出现任何一方的手牌内容
     const txt = over.data || '';
     assert(!txt.includes('"hand"'), '终局数据不泄漏手牌');

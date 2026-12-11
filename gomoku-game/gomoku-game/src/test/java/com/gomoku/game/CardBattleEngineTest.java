@@ -159,6 +159,51 @@ class CardBattleEngineTest {
     }
 
     @Test
+    void endTurnIsRecordedEvenWhenNoMinionCanAttack() {
+        assertTrue(engine.getMoveHistory().isEmpty());
+
+        assertTrue(engine.endTurn(1));
+
+        List<int[]> history = engine.getMoveHistory();
+        assertEquals(1, history.size(), "结束回合本身也应进入复盘历史");
+        assertEquals(1, history.get(0)[CardBattleEngine.HIST_SIDE]);
+        assertEquals(CardBattleEngine.HISTORY_END_TURN, history.get(0)[CardBattleEngine.HIST_ACTION]);
+        assertEquals(0, history.get(0)[CardBattleEngine.HIST_VALUE], "没有可攻击随从时记录 0 次自动攻击");
+        assertEquals(engine.getMoveSeq(), engine.getMoveCount(), "每个已接受行动都有对应历史");
+    }
+
+    @Test
+    void endTurnHistoryIncludesAutomaticAttackCount() {
+        engine.putMinionForTest(1, CardBattleEngine.Card.ARCHER);
+        engine.clearSummoningSicknessForTest(1);
+        int opponentHp = engine.getHp(2);
+
+        assertTrue(engine.endTurn(1));
+
+        int[] endTurn = engine.getMoveHistory().get(0);
+        assertEquals(CardBattleEngine.HISTORY_END_TURN, endTurn[CardBattleEngine.HIST_ACTION]);
+        assertEquals(1, endTurn[CardBattleEngine.HIST_VALUE], "记录本次自动攻击的随从数");
+        assertTrue(engine.getHp(2) < opponentHp, "自动攻击仍应按正常规则结算");
+        assertTrue(engine.getLastMoveEffects().stream().anyMatch(effect ->
+                effect.length >= 2 && effect[0] == 2 && effect[1] == engine.getHp(2)),
+                "结束回合的 effects 应包含自动攻击后的英雄生命");
+        assertEquals(engine.getMoveSeq(), engine.getMoveCount());
+    }
+
+    @Test
+    void endTurnEffectsIncludeFatigueDamageOnTurnDraw() {
+        engine.emptyDeckForTest(2);
+        int hpBeforeDraw = engine.getHp(2);
+
+        assertTrue(engine.endTurn(1));
+
+        assertEquals(hpBeforeDraw - 1, engine.getHp(2), "空牌库首次抽牌造成 1 点疲劳伤害");
+        assertTrue(engine.getLastMoveEffects().stream().anyMatch(effect ->
+                effect.length >= 2 && effect[0] == 2 && effect[1] == engine.getHp(2)),
+                "结束回合触发的抽牌疲劳也应进入该手效果");
+    }
+
+    @Test
     void multiplePlaysInOneTurn() {
         // 3 费开局：能连出多张低费牌
         CardBattleEngine e = new CardBattleEngine(new Random(11));

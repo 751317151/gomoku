@@ -701,6 +701,11 @@ public class GameRoom {
             if (engine.autoEndsTurn()) return false; // 单行动玩法没有「结束回合」概念
 
             if (!engine.endTurn(player.getStone())) return false;
+            if (engine instanceof CardBattleEngine) {
+                // CARD 的结束回合会执行自动攻击，并写入一条历史行动。
+                // 即使这条行动没有生命变化，也要保留空 effects 槽位以逐条对齐。
+                moveEffectsHistory.add(new ArrayList<>(engine.getLastMoveEffects()));
+            }
             resetActionClocks();
             touchActivity();
 

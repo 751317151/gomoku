@@ -78,8 +78,18 @@ class CardBattleRoomTest {
             assertTerminalMoveThenOver(t.messages(t.c1));
             assertTerminalMoveThenOver(t.messages(t.c2));
             assertTerminalMoveThenOver(t.messages(t.spectator));
-            assertEquals(engine.getMoveCount(), effects(t.room).size(),
-                    "结束回合不得制造没有对应 history 的效果帧");
+            assertEquals(1, engine.getMoveCount(), "自动攻击致胜的结束回合也要进入历史");
+            int[] lastMove = engine.getMoveHistory().get(0);
+            assertEquals(1, lastMove[CardBattleEngine.HIST_SIDE]);
+            assertEquals(CardBattleEngine.HISTORY_END_TURN, lastMove[CardBattleEngine.HIST_ACTION]);
+            assertEquals(1, lastMove[CardBattleEngine.HIST_VALUE], "历史记录终局前的自动攻击次数");
+            assertEquals(engine.getMoveCount(), effects(t.room).size(), "终局效果历史必须与行动历史对齐");
+            JsonObject terminal = over(t.room.buildSyncDataForReconnect(t.p2));
+            assertEquals(1, terminal.getAsJsonArray("moveHistory").size());
+            var endTurnEffects = terminal.getAsJsonArray("moveEffects").get(0).getAsJsonArray();
+            assertEquals(1, endTurnEffects.size());
+            assertEquals(2, endTurnEffects.get(0).getAsJsonArray().get(0).getAsInt());
+            assertEquals(0, endTurnEffects.get(0).getAsJsonArray().get(1).getAsInt());
         }
     }
 
