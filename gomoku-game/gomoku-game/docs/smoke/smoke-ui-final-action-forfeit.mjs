@@ -51,7 +51,8 @@ await withGameBrowser('ui-final-action-forfeit', async ({ browser, ws, out, api,
   async function state(page) {
     await page.send('Page.bringToFront');
     return page.eval('({state:gameState,count:moveCount,seq:moveSeq,side:myStone,view:rpgView,'
-      + 'countText:document.getElementById("move-count").textContent,sub:document.getElementById("gameover-sub").textContent})');
+      + 'countText:document.getElementById("move-count").textContent,sub:document.getElementById("gameover-sub").textContent,'
+      + 'guideLabel:document.querySelector(".gameover-insight-label")?.textContent,tip:document.querySelector(".gameover-insight-tip")?.textContent})');
   }
   async function waitCount(pages, count) {
     await until(async () => (await Promise.all(pages.map(page => page.eval('moveCount===' + count + '&&moveSeq===' + count)))).every(Boolean), 'accepted action ' + count);
@@ -129,7 +130,11 @@ await withGameBrowser('ui-final-action-forfeit', async ({ browser, ws, out, api,
           && Number(live.countText.split(/[:：]/).at(-1).trim()) === expected, { count: live.count, seq: live.seq, expected });
         test(label + ': final table is revealed', live.view.over === true && (scenario.type === 'BATTLESHIP'
           ? !!live.view.ownGrid && !!live.view.enemyFleet : live.view.dealer.every(card => !card.hidden)));
-        if (scenario.type === 'BATTLESHIP') test(label + ': truthful departure description', live.sub.includes('退出对局') && !live.sub.includes('击沉'));
+        if (scenario.type === 'BATTLESHIP') {
+          test(label + ': truthful departure description', live.sub.includes('退出对局') && !live.sub.includes('击沉'));
+          test(label + ': next-game advice matches naval search', live.guideLabel?.startsWith('战舰') && /命中.*相邻/.test(live.tip)
+            && !/五子|活三|斜线/.test(live.tip), { label: live.guideLabel, tip: live.tip });
+        }
       }
       const moves = watch.frames.filter(m => m.type === 'GAME_MOVE'), endings = watch.frames.filter(m => m.type === 'GAME_OVER');
       test(scenario.name + ': observer final action precedes single settlement', moves.length === 1 && endings.length === 1
@@ -153,6 +158,8 @@ await withGameBrowser('ui-final-action-forfeit', async ({ browser, ws, out, api,
       test(scenario.name + ': reload restores identical final state and counts', restored.count === expected && restored.seq === expected
         && live.count === restored.count && live.seq === restored.seq && JSON.stringify(live.view) === JSON.stringify(restored.view),
       { liveCount: live.count, restoredCount: restored.count, expected });
+      if (scenario.type === 'BATTLESHIP') test(scenario.name + ': reload keeps the naval advice', restored.tip === live.tip
+        && /命中.*相邻/.test(restored.tip), { tip: restored.tip });
       const requests = await survivor.eval('window.__finalRequests');
       test(scenario.name + ': reload sends authenticated RECONNECT without JOIN', requests.length === 1
         && requests[0].type === 'RECONNECT' && requests[0].hasSession, requests);

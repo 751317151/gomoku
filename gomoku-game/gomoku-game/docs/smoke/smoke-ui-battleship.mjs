@@ -89,6 +89,7 @@ class Chrome {
         + 'if(window.__rejectNextBattleshipPlace&&message.action===100){window.__rejectNextBattleshipPlace=false;message.targetIndex=99;data=JSON.stringify(message)}'
         + 'window.__sentMoves.push({...message})}}catch{}}return originalSend.call(this,data)}})();'
     });
+    await page.send('Page.bringToFront');
     await page.send('Page.navigate', { url: APP });
     await until(() => page.eval('typeof joinGame === "function" && restoreAccountDone'), name + ' 页面加载');
     await page.eval('document.getElementById("ws-url").value=' + JSON.stringify(WS)
@@ -105,6 +106,7 @@ class Chrome {
 }
 
 async function click(page, selector) {
+  await page.send('Page.bringToFront');
   const point = await page.eval('(()=>{const e=document.querySelector(' + JSON.stringify(selector) + ');'
     + 'if(!e||e.disabled)throw Error("按钮不可用: "+' + JSON.stringify(selector) + ');'
     + 'e.scrollIntoView({block:"center",behavior:"instant"});const r=e.getBoundingClientRect();'
@@ -331,6 +333,13 @@ try {
   check('实浏览器终局公开双方舰队、完整海域并一致显示胜者', shots >= 17
     && terminal.every(state => state.ownShips === 17 && state.enemyShips === 17 && state.turn.includes('舰队'))
     && terminal[0].winner === terminal[1].winner, terminal);
+  for (const page of pages) {
+    const guide = await page.eval('({won:myStone===rpgView.winner,label:document.querySelector(".gameover-insight-label")?.textContent,'
+      + 'text:document.querySelector(".gameover-insight-text")?.textContent,tip:document.querySelector(".gameover-insight-tip")?.textContent})');
+    check('自然终局解释与海战胜负和搜索建议一致 · ' + (page.mobile ? '手机' : '桌面'), guide.label?.startsWith('战舰')
+      && (guide.won ? /击沉.*五艘/.test(guide.text) : /五艘.*击沉/.test(guide.text))
+      && /命中.*相邻/.test(guide.tip) && !/五子|活三|斜线/.test(guide.text + guide.tip), guide);
+  }
   await desktop.shot('battleship-desktop-over-summary');
   await mobile.shot('battleship-mobile-over-summary');
   for (const page of pages) await click(page, '#gameover-overlay .btn-review');

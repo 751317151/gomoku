@@ -60,6 +60,7 @@ jobs:
           node docs/smoke/smoke-protocol-codec.mjs
           node docs/smoke/smoke-game-library.mjs
           node docs/smoke/smoke-game-metadata.mjs
+          node docs/smoke/smoke-settlement-reasons.mjs
           node docs/smoke/smoke-game-move-sequence.mjs
           node docs/smoke/smoke-record-replay-empty.mjs
           node docs/smoke/smoke-flight-chess-replay.mjs

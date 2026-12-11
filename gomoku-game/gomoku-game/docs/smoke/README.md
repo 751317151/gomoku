@@ -1,5 +1,13 @@
 # 端到端冒烟脚本（真实 WebSocket 对局）
 
+## 结算指南与海战真实终局 v178
+
+应用目录运行 `node docs/smoke/smoke-settlement-reasons.mjs`，执行生产结算原因函数、实际调用片段、指南表与24种玩法目录；覆盖退出归因、正常胜负回退、每种玩法指南完整性、海战语义和未知玩法中性提示。已加入默认项目门禁和CI；可用 `APP_SOURCE` 指向冻结app.js、`OUT_DIR` 保存独立报告。旧实现51通过/3失败，最终54/54。
+
+打包后以 `JAR_PATH` 指定冻结包、`OUT_DIR` 指定全新目录，运行 `node --max-old-space-size=128 docs/smoke/smoke-ui-final-action-forfeit.mjs` 检查退出及真实reload后的海战建议；旧包45通过/5失败，最终包50/50。运行 `node --max-old-space-size=128 docs/smoke/smoke-ui-battleship-isolated.mjs` 可完成真实鼠标/触摸部署、逐舰命中、自然终局与桌面/390px解释验收。页面前置只解决后台Chrome调度；早期加载超时与旧包自然终局文案失败分别保存在独立目录，不混作同一结果。
+
+最终证据 `target/v178-guide-browser-final/`、`target/v178-natural-guide-final/`，冻结包哈希和完整门禁范围见根目录 `PROGRESS.md`。
+
 ## 海战与21点退出终局 v177
 
 应用目录打包后运行 `node --max-old-space-size=128 docs/smoke/smoke-ui-final-action-forfeit.mjs`。可用 `JAR_PATH` 指向冻结JAR、`OUT_DIR` 指定全新证据目录；未配置外部URL/CDP时，脚本自建独立服务、数据目录和Chrome，并关闭本次进程。

@@ -3670,6 +3670,12 @@ const GAME_OVER_GUIDES = {
     draw: '本局未产生唯一留场者。',
     tip: '1 点不是万能；自己的同点骰越少，对高数量叫注越该谨慎。上一轮的骰子在新一轮已全部重摇。'
   },
+  BATTLESHIP: {
+    win: '你先击沉了对方全部五艘舰船。',
+    lose: '你的五艘舰船全部被击沉；下一局尝试混合横竖方向布舰。',
+    draw: '本局没有分出胜负。',
+    tip: '命中后优先排查上下左右相邻格，再根据连续命中判断舰身方向。'
+  },
   BLACKJACK: {
     win: '本席战胜庄家；起手黑杰克优先于普通 21 点。',
     lose: '本席输给庄家，或因爆牌、离场判负。',
@@ -3754,8 +3760,12 @@ function hideSettlementEntry() {
 }
 
 function gameOverGuide(type, outcome) {
-  const guide = GAME_OVER_GUIDES[String(type || 'GOMOKU').toUpperCase()]
-    || GAME_OVER_GUIDES.GOMOKU;
+  const guide = GAME_OVER_GUIDES[String(type || '').toUpperCase()] || {
+    win: '你赢得了本局。',
+    lose: '你在本局落败。',
+    draw: '本局以平局结束。',
+    tip: '查看玩法规则，结合本局过程再开始下一局。'
+  };
   return { text: guide[outcome] || '', tip: guide.tip || '' };
 }
 

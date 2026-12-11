@@ -37,6 +37,10 @@ try {
     & node $taskMetadataSmoke
     if ($LASTEXITCODE -ne 0) { throw "Game metadata regression failed: $taskMetadataSmoke" }
 
+    $taskSettlementSmoke = 'gomoku-game/gomoku-game/docs/smoke/smoke-settlement-reasons.mjs'
+    & node $taskSettlementSmoke
+    if ($LASTEXITCODE -ne 0) { throw "Settlement guidance regression failed: $taskSettlementSmoke" }
+
     $taskMoveSequenceSmoke = 'gomoku-game/gomoku-game/docs/smoke/smoke-game-move-sequence.mjs'
     & node $taskMoveSequenceSmoke
     if ($LASTEXITCODE -ne 0) { throw "Game move count regression failed: $taskMoveSequenceSmoke" }
