@@ -196,6 +196,7 @@ public class GameRecordService {
         GameRecord detail = stripMoves(record);
         detail.setInitialBoard(copyBoard(record.getInitialBoard()));
         detail.setBlackjackReplay(copyBlackjackReplay(record.getBlackjackReplay()));
+        detail.setUnoReplay(copyUnoReplay(record.getUnoReplay()));
         int moveLimit = GameType.LIARS_DICE.name().equals(record.getGameType())
                 ? MAX_STORED_LIARS_DICE_MOVES : MAX_STORED_MOVES;
         if (record.getMoveHistory() != null && record.getMoveHistory().size() <= moveLimit) {
@@ -248,6 +249,14 @@ public class GameRecordService {
                 players,
                 snapshot.getDealerInitial() == null ? null : new ArrayList<>(snapshot.getDealerInitial()),
                 snapshot.getDealerFinal() == null ? null : new ArrayList<>(snapshot.getDealerFinal()));
+    }
+
+    private static GameRecord.UnoReplaySnapshot copyUnoReplay(GameRecord.UnoReplaySnapshot snapshot) {
+        if (snapshot == null) return null;
+        return new GameRecord.UnoReplaySnapshot(
+                snapshot.getInitialHandCounts() == null ? null : new ArrayList<>(snapshot.getInitialHandCounts()),
+                snapshot.getInitialTopColor(), snapshot.getInitialTopValue(),
+                snapshot.getInitialActiveColor(), snapshot.getInitialDirection());
     }
 
     private String newRecordId() {
@@ -821,6 +830,7 @@ public class GameRecordService {
         }
         copy.setInitialBoard(copyBoard(source.getInitialBoard()));
         copy.setBlackjackReplay(copyBlackjackReplay(source.getBlackjackReplay()));
+        copy.setUnoReplay(copyUnoReplay(source.getUnoReplay()));
         for (GameRecord.Participant participant : copy.getParticipants()) {
             participant.setPlayerId(null);
             participant.setIdentityId(null);

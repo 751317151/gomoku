@@ -1343,6 +1343,9 @@ public class GameRoom {
             if (engine instanceof BlackjackEngine) {
                 record.setBlackjackReplay(((BlackjackEngine) engine).getBlackjackReplaySnapshot());
             }
+            if (engine instanceof UnoBattleEngine) {
+                record.setUnoReplay(((UnoBattleEngine) engine).getUnoReplaySnapshot());
+            }
             List<List<int[]>> effects = new ArrayList<>(moveEffectsHistory.size());
             for (List<int[]> e : moveEffectsHistory) {
                 effects.add(new ArrayList<>(e));

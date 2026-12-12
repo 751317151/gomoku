@@ -190,9 +190,9 @@ try {
   await mobile.eval('openRecordReplay('+JSON.stringify(record.id)+',"UNO")');
   await until(()=>mobile.eval('document.getElementById("replay-modal").classList.contains("show")&&rmMoves.length==='+detail.moveHistory.length),'持久化战报打开');
   check('手机复盘弹窗与完整底栏无横向裁切且按钮至少44px',await mobile.eval('(()=>{const box=document.querySelector(".replay-modal-box"),r=box.getBoundingClientRect(),ctrl=document.querySelector(".replay-modal-ctrl");return box.scrollWidth<=box.clientWidth+1&&r.left>=0&&r.right<=innerWidth&&[...ctrl.children,...document.querySelectorAll(".replay-modal-head .leave-btn")].filter(e=>getComputedStyle(e).display!=="none").every(e=>{const b=e.getBoundingClientRect();return b.left>=r.left&&b.right<=r.right+1&&(e.tagName!=="BUTTON"||(b.width>=44&&b.height>=44))})})()')) ;
-  check('实际持久化战报弹窗逐手解释UNO行动',await mobile.eval('document.querySelectorAll("#rm-rpg-log > div").length==='+detail.moveHistory.length+'&&!document.getElementById("rm-rpg-log").textContent.includes("行动 100")'+(observed.end>0?'&&document.getElementById("rm-rpg-log").textContent.includes("结束摸牌")':'')));
+  check('实际持久化战报弹窗逐手解释UNO行动',await mobile.eval('document.querySelectorAll("#rm-uno-log > div").length==='+detail.moveHistory.length+'&&!document.getElementById("rm-uno-log").textContent.includes("行动 100")'+(observed.end>0?'&&document.getElementById("rm-uno-log").textContent.includes("结束摸牌")':'')));
   await mobile.eval('rmSeek(0)');
-  check('实际战报可回到起点并恢复完整记录',await mobile.eval('rmIndex===0&&document.getElementById("rm-rpg-log").textContent.includes("还没有")'));
+  check('实际战报可回到起点并恢复完整记录',await mobile.eval('rmIndex===0&&document.getElementById("rm-uno-log").textContent.includes("还没有")'));
   await mobile.eval('rmSeek(rmMoves.length)');await mobile.shot('uno-mobile-replay');
   check('所有页面没有脚本和控制台错误',chrome.errors.length===0,chrome.errors);
   console.log('[ui-uno] observed '+JSON.stringify(observed));console.log('[ui-uno] PASS '+passed+'/'+passed);

@@ -58,6 +58,8 @@ public class GameRecord {
      * 因此需要单独保存开局手牌和庄家最终牌面才能在时间轴上重建牌桌。
      */
     private BlackjackReplaySnapshot blackjackReplay;
+    /** UNO 公开复盘快照：只保存手牌数量与公开顶牌，不保存任何私牌内容。 */
+    private UnoReplaySnapshot unoReplay;
 
     public static class BlackjackReplaySnapshot {
         private List<List<Integer>> playerHands;
@@ -80,6 +82,36 @@ public class GameRecord {
         public void setDealerInitial(List<Integer> dealerInitial) { this.dealerInitial = dealerInitial; }
         public List<Integer> getDealerFinal() { return dealerFinal; }
         public void setDealerFinal(List<Integer> dealerFinal) { this.dealerFinal = dealerFinal; }
+    }
+
+    public static class UnoReplaySnapshot {
+        private List<Integer> initialHandCounts;
+        private int initialTopColor;
+        private int initialTopValue;
+        private int initialActiveColor;
+        private int initialDirection;
+
+        public UnoReplaySnapshot() {}
+
+        public UnoReplaySnapshot(List<Integer> initialHandCounts, int initialTopColor,
+                                 int initialTopValue, int initialActiveColor, int initialDirection) {
+            this.initialHandCounts = initialHandCounts;
+            this.initialTopColor = initialTopColor;
+            this.initialTopValue = initialTopValue;
+            this.initialActiveColor = initialActiveColor;
+            this.initialDirection = initialDirection;
+        }
+
+        public List<Integer> getInitialHandCounts() { return initialHandCounts; }
+        public void setInitialHandCounts(List<Integer> value) { initialHandCounts = value; }
+        public int getInitialTopColor() { return initialTopColor; }
+        public void setInitialTopColor(int value) { initialTopColor = value; }
+        public int getInitialTopValue() { return initialTopValue; }
+        public void setInitialTopValue(int value) { initialTopValue = value; }
+        public int getInitialActiveColor() { return initialActiveColor; }
+        public void setInitialActiveColor(int value) { initialActiveColor = value; }
+        public int getInitialDirection() { return initialDirection; }
+        public void setInitialDirection(int value) { initialDirection = value; }
     }
 
     /**
@@ -213,4 +245,7 @@ public class GameRecord {
 
     public BlackjackReplaySnapshot getBlackjackReplay() { return blackjackReplay; }
     public void setBlackjackReplay(BlackjackReplaySnapshot blackjackReplay) { this.blackjackReplay = blackjackReplay; }
+
+    public UnoReplaySnapshot getUnoReplay() { return unoReplay; }
+    public void setUnoReplay(UnoReplaySnapshot unoReplay) { this.unoReplay = unoReplay; }
 }

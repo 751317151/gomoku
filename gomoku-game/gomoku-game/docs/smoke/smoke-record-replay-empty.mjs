@@ -35,7 +35,7 @@ function prepare(record, { ok = true, missingNodes = false } = {}) {
     setAttribute(name, value) { this.attributes[name] = String(value); },
     getAttribute(name) { return this.attributes[name] ?? null; },
     classList: { shown: false, add() { this.shown = true; }, remove() { this.shown = false; }, contains() { return this.shown; }, toggle(_name, value) { this.shown = Boolean(value); return this.shown; } } });
-  const nodes = Object.fromEntries(['rm-share', 'rm-title', 'rm-sub', 'rm-canvas', 'rm-rpg-log', 'rm-battleship-replay', 'rm-bs-status', 'rm-bs-fleets', 'rm-bs-grid-1', 'rm-bs-grid-2', 'rm-bs-player-1', 'rm-bs-player-2', 'rm-bs-log', 'rm-doudizhu-replay', 'rm-ddz-status', 'rm-ddz-players', 'rm-ddz-table-label', 'rm-ddz-table-cards', 'rm-ddz-log', 'rm-play-btn', 'rm-slider', 'rm-step-text', 'replay-modal'].map(id => [id, node()]));
+  const nodes = Object.fromEntries(['rm-share', 'rm-title', 'rm-sub', 'rm-canvas', 'rm-rpg-log', 'rm-battleship-replay', 'rm-bs-status', 'rm-bs-fleets', 'rm-bs-grid-1', 'rm-bs-grid-2', 'rm-bs-player-1', 'rm-bs-player-2', 'rm-bs-log', 'rm-doudizhu-replay', 'rm-ddz-status', 'rm-ddz-players', 'rm-ddz-table-label', 'rm-ddz-table-cards', 'rm-ddz-log', 'rm-uno-replay', 'rm-uno-status', 'rm-uno-players', 'rm-uno-table', 'rm-uno-table-label', 'rm-uno-log', 'rm-play-btn', 'rm-slider', 'rm-step-text', 'replay-modal'].map(id => [id, node()]));
   const replayBox = node();
   const controls = [node(), nodes['rm-play-btn'], node(), nodes['rm-slider']];
   Object.assign(context, {
@@ -188,6 +188,33 @@ await check('Doudizhu archive shows bidding, landlord role, remaining cards and 
   assert.match(state.nodes['rm-ddz-status'].textContent, /叫分阶段/);
   assert.match(state.nodes['rm-ddz-table-label'].textContent, /叫 1 分/);
   assert.match(state.nodes['rm-ddz-log'].innerHTML, /叫 1 分地主/);
+  assert.equal(state.nodes['rm-rpg-log'].style.display, 'none');
+});
+await check('UNO archive shows public hand counts, top card and action details by frame', async () => {
+  const rec = record('UNO', [
+    [1, 0, 7, 0, 2, 0], [1, 101, 0], [2, 100, 2], [2, 103, 1, 2],
+    [3, 0, 13, 2, 0, 0]
+  ]);
+  rec.participants = [
+    { name: '红方', stone: 1, result: 'WIN' },
+    { name: '黄方', stone: 2, result: 'LOSE' },
+    { name: '绿方', stone: 3, result: 'LOSE' }
+  ];
+  rec.unoReplay = { initialHandCounts: [7, 7, 7], initialTopColor: 0, initialTopValue: 3, initialActiveColor: 0, initialDirection: 1 };
+  const state = prepare(rec); await open();
+  assert.equal(state.nodes['rm-uno-replay'].style.display, 'flex');
+  assert.match(state.nodes['rm-uno-status'].textContent, /终局/);
+  assert.match(state.nodes['rm-uno-players'].innerHTML, /红方/);
+  context.rmSeek(0);
+  assert.match(state.nodes['rm-uno-players'].innerHTML, /7 张/);
+  assert.match(state.nodes['rm-uno-table'].innerHTML, /红3/);
+  context.rmSeek(2);
+  assert.match(state.nodes['rm-uno-players'].innerHTML, /6 张/);
+  assert.match(state.nodes['rm-uno-table-label'].textContent, /喊 UNO/);
+  assert.match(state.nodes['rm-uno-log'].innerHTML, /换手/);
+  context.rmSeek(5);
+  assert.match(state.nodes['rm-uno-table'].innerHTML, /红万能/);
+  assert.match(state.nodes['rm-uno-status'].textContent, /当前颜色 绿/);
   assert.equal(state.nodes['rm-rpg-log'].style.display, 'none');
 });
 await check('Battleship archive keeps deployments secret until terminal frame and restores fleet by seat', async () => {

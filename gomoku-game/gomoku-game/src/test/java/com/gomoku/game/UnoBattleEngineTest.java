@@ -6,6 +6,24 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class UnoBattleEngineTest {
+    @Test
+    void archiveSnapshotKeepsOpeningPublicStateAfterHandsAndTableChange() {
+        UnoBattleEngine engine = fourPlayers();
+        GameRecord.UnoReplaySnapshot opening = engine.getUnoReplaySnapshot();
+        assertEquals(List.of(7, 7, 7, 7), opening.getInitialHandCounts());
+        assertEquals(engine.getTop().color, opening.getInitialTopColor());
+        assertEquals(engine.getTop().value, opening.getInitialTopValue());
+        engine.setTopForTest(0, 3);
+        engine.setHandForTest(1, List.of(card(0, 4)));
+        assertTrue(engine.applyMove(MoveCommand.action(0), 1));
+        GameRecord.UnoReplaySnapshot after = engine.getUnoReplaySnapshot();
+        assertEquals(List.of(7, 7, 7, 7), after.getInitialHandCounts());
+        assertEquals(opening.getInitialTopColor(), after.getInitialTopColor());
+        assertEquals(opening.getInitialTopValue(), after.getInitialTopValue());
+        after.getInitialHandCounts().set(0, 99);
+        assertEquals(List.of(7, 7, 7, 7), engine.getUnoReplaySnapshot().getInitialHandCounts());
+    }
+
     @Test void drawingWithoutNeedIsRejectedWithoutChangingDecision() {
         UnoBattleEngine engine = fourPlayers();
         engine.setTopForTest(0, 3);

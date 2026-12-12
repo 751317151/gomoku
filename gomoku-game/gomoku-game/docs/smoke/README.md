@@ -1,5 +1,9 @@
 # 端到端冒烟脚本（真实 WebSocket 对局）
 
+## UNO 公开存档独立牌桌复盘 v182
+
+运行 node docs/smoke/smoke-record-replay-empty.mjs，生产复盘回归 **62/62**，覆盖 UNO 开局公开快照、各席余牌、顶牌、当前颜色、方向、摸牌、换手、UNO 和终局帧；生产脚本同时保护旧记录、零行动记录及其它玩法兼容性。打包 JAR 后运行 node docs/smoke/smoke-ui-uno.mjs，真实双端对局与复盘专项 **25/25**，验证复盘打开、桌面/390px 布局、重连和操作隐私，证据目录为 target/uno-live-182。静态资源缓存为 ?v=182 / gomoku-shell-v114。
+
 ## 斗地主公开存档独立牌桌复盘 v181
 
 运行 node docs/smoke/smoke-record-replay-empty.mjs，生产复盘回归 **61/61**；打包 JAR 运行 node docs/smoke/smoke-ui-doudizhu-isolated.mjs 的真实斗地主/协议专项 **7/7**，证据写入 target/ui-doudizhu-*。新增斗地主案例覆盖叫分阶段、地主/农民与叫分、各席公开余牌、出牌牌面、过牌保留牌面及两家连续过牌后的重新领出；零行动、旧记录和其它玩法兼容性继续受同一套门禁保护。静态资源缓存为 ?v=181 / gomoku-shell-v113。

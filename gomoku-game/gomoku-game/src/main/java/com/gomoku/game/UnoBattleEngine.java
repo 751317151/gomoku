@@ -19,6 +19,9 @@ public class UnoBattleEngine implements GameEngine {
     private Integer winner;
     private boolean[] active = new boolean[9];
     private Card top;
+    /** 公开复盘的开局快照；只保留手牌数量与公共牌面，不保存任何私牌。 */
+    private List<Integer> initialHandCounts = new ArrayList<>();
+    private int initialTopColor = -1, initialTopValue, initialActiveColor, initialDirection = 1;
     private final List<Card> deck = new ArrayList<>();
     private final List<Card> discard = new ArrayList<>();
     private List<List<Card>> hands = new ArrayList<>();
@@ -53,6 +56,7 @@ public class UnoBattleEngine implements GameEngine {
         turn = 1; seq = 0; direction = 1; activeColor = 0; pendingDraw = 0; unoPendingSide = 0; unoPendingSteps = 0; drawnPendingSide = 0; drawnCardIndex = -1; over = false; winner = null;
         active = new boolean[9];
         history.clear(); log.clear(); deck.clear(); discard.clear(); hands = new ArrayList<>(); hands.add(Collections.emptyList());
+        initialHandCounts = new ArrayList<>(); initialTopColor = -1; initialTopValue = 0; initialActiveColor = 0; initialDirection = 1;
         roundScores = new int[count + 1];
         names = new String[count + 1];
         for (int s = 1; s <= count; s++) { names[s] = "玩家 " + s; hands.add(new ArrayList<>()); }
@@ -69,6 +73,11 @@ public class UnoBattleEngine implements GameEngine {
         do { top = draw(); } while (top != null && top.special());
         if (top == null) top = new Card(0, 0);
         activeColor = top.color;
+        for (int side = 1; side <= count; side++) initialHandCounts.add(hands.get(side).size());
+        initialTopColor = top.color;
+        initialTopValue = top.value;
+        initialActiveColor = activeColor;
+        initialDirection = direction;
         log.add("UNO 开始：数字牌按颜色或数字出牌，特殊牌改变回合节奏");
         log.add("首张牌：" + top.label());
     }
@@ -284,6 +293,11 @@ public class UnoBattleEngine implements GameEngine {
         return names[winner] + " 清空手牌获胜，结算 " + roundScores[winner] + " 分";
     }
     public List<int[]> getMoveHistory() { return new ArrayList<>(history); }
+    /** 公开复盘所需的 UNO 初始状态；只返回各席数量与公共牌面。 */
+    public GameRecord.UnoReplaySnapshot getUnoReplaySnapshot() {
+        return new GameRecord.UnoReplaySnapshot(new ArrayList<>(initialHandCounts),
+                initialTopColor, initialTopValue, initialActiveColor, initialDirection);
+    }
     public List<int[]> getLastMoveEffects() { return Collections.emptyList(); }
     public int getMoveCount() { return history.size(); }
     public int getMoveSeq() { return seq; }

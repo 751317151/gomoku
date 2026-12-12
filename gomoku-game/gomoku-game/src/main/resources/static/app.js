@@ -5022,6 +5022,7 @@ let rmEffects = [];       // 与棋谱对齐的每手效果
 let rmInitialBoard = null; // 随机开局玩法（暗棋）的开局盘面
 let rmTerminalInactiveSides = null; // 新版记录中的公开终局离场席位；旧记录为空
 let rmBlackjackReplay = null;
+let rmUnoReplay = null;
 let rmPlayerResults = [];
 let rmGameType = 'GOMOKU';
 let rmPlayerCount = 2;
@@ -6673,6 +6674,7 @@ function openRecordReplay(id, gameType) {
       rmEffects = rec.moveEffects || [];
       rmInitialBoard = Array.isArray(rec.initialBoard) ? rec.initialBoard : null;
       rmBlackjackReplay = rec.blackjackReplay || null;
+      rmUnoReplay = rec.unoReplay || null;
       rmPlayerResults = Array.isArray(rec.participants) ? rec.participants.map(p => p?.result || '') : [];
       rmGameType = rec.gameType || gameType || 'GOMOKU';
       rmPlayerCount = rec.participants?.length || 2;
@@ -6721,7 +6723,7 @@ function openRecordReplay(id, gameType) {
       const isHtmlModule = !!(mc && mc.html);
       const isBattleship = rmGameType === 'BATTLESHIP';
       const isBlackjack = rmGameType === 'BLACKJACK';
-      configureRecordReplayPresentation(isHtmlModule, isBattleship, isBlackjack, rmGameType === 'DOUDIZHU', completeEmpty);
+      configureRecordReplayPresentation(isHtmlModule, isBattleship, isBlackjack, rmGameType === 'DOUDIZHU', rmGameType === 'UNO', completeEmpty);
       if (mc && cvs && !isHtmlModule) {
         const w = mc.canvasWidth ? mc.canvasWidth() : (mc.canvasSize ? mc.canvasSize() : 0);
         const h = mc.canvasHeight ? mc.canvasHeight() : (mc.canvasSize ? mc.canvasSize() : 0);
@@ -6751,22 +6753,25 @@ function openRecordReplay(id, gameType) {
     .catch(() => alert('对局记录加载失败'));
 }
 
-function configureRecordReplayPresentation(isHtmlModule, isBattleship, isBlackjack, isDoudizhu, completeEmpty) {
+function configureRecordReplayPresentation(isHtmlModule, isBattleship, isBlackjack, isDoudizhu, isUno, completeEmpty) {
   const cvs = document.getElementById('rm-canvas');
   const rpgLogEl = document.getElementById('rm-rpg-log');
   const battleshipReplayEl = document.getElementById('rm-battleship-replay');
   const blackjackReplayEl = document.getElementById('rm-blackjack-replay');
   const doudizhuReplayEl = document.getElementById('rm-doudizhu-replay');
+  const unoReplayEl = document.getElementById('rm-uno-replay');
   const replayBox = document.querySelector?.('.replay-modal-box');
   if (cvs) cvs.style.display = isHtmlModule ? 'none' : '';
-  if (rpgLogEl) rpgLogEl.style.display = isHtmlModule && !completeEmpty && !isBattleship && !isBlackjack && !isDoudizhu ? 'block' : 'none';
+  if (rpgLogEl) rpgLogEl.style.display = isHtmlModule && !completeEmpty && !isBattleship && !isBlackjack && !isDoudizhu && !isUno ? 'block' : 'none';
   if (battleshipReplayEl) battleshipReplayEl.style.display = isBattleship ? 'flex' : 'none';
   if (blackjackReplayEl) blackjackReplayEl.style.display = isBlackjack ? 'flex' : 'none';
   if (doudizhuReplayEl) doudizhuReplayEl.style.display = isDoudizhu ? 'flex' : 'none';
+  if (unoReplayEl) unoReplayEl.style.display = isUno ? 'flex' : 'none';
   if (replayBox) {
     replayBox.classList.toggle('is-battleship-replay', isBattleship);
     replayBox.classList.toggle('is-blackjack-replay', isBlackjack);
     replayBox.classList.toggle('is-doudizhu-replay', isDoudizhu);
+    replayBox.classList.toggle('is-uno-replay', isUno);
   }
 }
 
@@ -7263,6 +7268,99 @@ function drawDoudizhuRecordReplay() {
   }
 }
 
+function drawUnoRecordReplay() {
+  const status = document.getElementById('rm-uno-status');
+  const playersEl = document.getElementById('rm-uno-players');
+  const tableEl = document.getElementById('rm-uno-table');
+  const labelEl = document.getElementById('rm-uno-table-label');
+  const logEl = document.getElementById('rm-uno-log');
+  const root = rmUnoReplay;
+  const showLog = () => {
+    if (logEl) logEl.innerHTML = rmMoves.map((mv, i) => '<div>' + (i + 1) + '. ' + escHtml(replayActionText('UNO', mv)) + '</div>').join('');
+  };
+  if (!root || !Array.isArray(root.initialHandCounts)) {
+    if (status) status.textContent = '该局缺少 UNO 牌面快照，只能查看行动记录。';
+    if (playersEl) playersEl.innerHTML = '';
+    if (tableEl) tableEl.innerHTML = '';
+    showLog();
+    return;
+  }
+  const colours = ['红', '黄', '绿', '蓝'];
+  const face = value => value <= 9 ? String(value) : ({ 10: '跳过', 11: '反转', 12: '+2', 13: '万能', 14: '万能 +4' }[value] || '牌');
+  const cardLabel = (color, value) => (color >= 0 ? (colours[color] || '未知') : '四色') + face(value);
+  const counts = Array.from({ length: rmPlayerCount }, (_, i) => Math.max(0, Number(root.initialHandCounts[i]) || 0));
+  while (counts.length < rmPlayerCount) counts.push(7);
+  const active = counts.map(() => true);
+  let topColor = Number(root.initialTopColor);
+  let topValue = Number(root.initialTopValue);
+  let activeColor = Number(root.initialActiveColor);
+  let direction = Number(root.initialDirection) < 0 ? -1 : 1;
+  let lastSide = 0;
+  let lastText = '开局顶牌 · ' + cardLabel(topColor, topValue);
+  for (let i = 0; i < rmIndex; i++) {
+    const mv = rmMoves[i];
+    if (!Array.isArray(mv)) continue;
+    const side = Number(mv[0]);
+    if (!Number.isInteger(side) || side < 1 || side > counts.length) continue;
+    const action = Number(mv[1]);
+    lastSide = side;
+    if (action === 100) {
+      counts[side - 1] += Math.max(0, Number(mv[2]) || 0);
+      lastText = replayActionText('UNO', mv);
+    } else if (action === 103) {
+      const offender = Number(mv[2]);
+      if (offender >= 1 && offender <= counts.length) counts[offender - 1] += Math.max(0, Number(mv[3]) || 2);
+      lastText = replayActionText('UNO', mv);
+    } else if (action === 102 || action === 101) {
+      lastText = replayActionText('UNO', mv);
+    } else if (action >= 0) {
+      const color = action;
+      const value = Number(mv[2]);
+      counts[side - 1] = Math.max(0, counts[side - 1] - 1);
+      const finalCard = Number(mv[5]) === 1;
+      if (value === 7 && !finalCard) {
+        const target = Number(mv[4]);
+        if (target >= 1 && target <= counts.length && target !== side) {
+          const tmp = counts[side - 1]; counts[side - 1] = counts[target - 1]; counts[target - 1] = tmp;
+        }
+      } else if (value === 0 && !finalCard) {
+        const old = counts.slice();
+        for (let target = 1; target <= counts.length; target++) {
+          const source = ((target - 1 - direction + counts.length * 2) % counts.length);
+          counts[target - 1] = old[source];
+        }
+      }
+      topColor = color;
+      topValue = value;
+      activeColor = Number.isFinite(Number(mv[3])) ? Number(mv[3]) : activeColor;
+      if (value === 11) direction = -direction;
+      lastText = replayActionText('UNO', mv);
+    } else if (action < 0) {
+      active[side - 1] = false;
+      lastText = '退出本局';
+    }
+  }
+  const terminal = rmIndex === rmMoves.length;
+  if (status) status.textContent = (terminal ? '终局' : ('第 ' + rmIndex + ' / ' + rmMoves.length + ' 个公开行动'))
+    + ' · 当前颜色 ' + (colours[activeColor] || '未知') + ' · ' + (direction < 0 ? '逆时针' : '顺时针');
+  if (tableEl) tableEl.innerHTML = '<div class="rm-uno-card ' + ((topColor < 0 || topValue >= 13) ? 'is-wild' : '') + '"><strong>'
+    + escHtml(cardLabel(topColor, topValue)) + '</strong><small>当前颜色 · ' + escHtml(colours[activeColor] || '未知') + '</small></div>';
+  if (labelEl) labelEl.textContent = lastSide ? (rmPlayerNames[lastSide - 1] || ('玩家 ' + lastSide)) + ' · ' + lastText : '开局牌面';
+  if (playersEl) playersEl.innerHTML = counts.map((count, index) => {
+    const result = terminal && rmPlayerResults[index] ? ({ WIN: '胜', LOSE: '负', DRAW: '和' }[rmPlayerResults[index]] || rmPlayerResults[index]) : '';
+    return '<article class="rm-uno-player ' + (index + 1 === lastSide ? 'is-current' : '') + '"><div class="rm-uno-player-head"><strong>'
+      + escHtml(rmPlayerNames[index] || ('玩家 ' + (index + 1))) + '</strong><span>第 ' + (index + 1) + ' 席</span></div>'
+      + '<div class="rm-uno-player-count">' + count + ' 张</div><div class="rm-uno-player-meta">'
+      + escHtml(active[index] ? (result || (count === 1 ? '剩 1 张 · UNO 窗口' : '在场')) : '已退出') + '</div></article>';
+  }).join('');
+  if (logEl) {
+    logEl.innerHTML = rmMoves.slice(0, rmIndex).map((mv, i) => '<div' + (i === rmIndex - 1 ? ' class="is-current"' : '') + '>'
+      + (i + 1) + '. ' + escHtml(rmPlayerNames[Number(mv?.[0]) - 1] || ('玩家 ' + Number(mv?.[0]))) + ' ' + escHtml(replayActionText('UNO', mv)) + '</div>').join('')
+      || '<div>还没有可回放的行动</div>';
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+}
+
 /** 按 rmIndex 重建盘面 */
 function rmDraw() {
   const m = window.GameModules[rmGameType];
@@ -7290,6 +7388,14 @@ function rmDraw() {
       if (sliderDdz) sliderDdz.value = rmIndex;
       const stepTextDdz = document.getElementById('rm-step-text');
       if (stepTextDdz) stepTextDdz.textContent = rmIndex + '/' + rmMoves.length;
+      return;
+    }
+    if (rmGameType === 'UNO') {
+      drawUnoRecordReplay();
+      const sliderUno = document.getElementById('rm-slider');
+      if (sliderUno) sliderUno.value = rmIndex;
+      const stepTextUno = document.getElementById('rm-step-text');
+      if (stepTextUno) stepTextUno.textContent = rmIndex + '/' + rmMoves.length;
       return;
     }
     const logEl = document.getElementById('rm-rpg-log');
