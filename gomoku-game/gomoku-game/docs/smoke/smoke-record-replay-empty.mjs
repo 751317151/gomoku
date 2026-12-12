@@ -35,7 +35,7 @@ function prepare(record, { ok = true, missingNodes = false } = {}) {
     setAttribute(name, value) { this.attributes[name] = String(value); },
     getAttribute(name) { return this.attributes[name] ?? null; },
     classList: { shown: false, add() { this.shown = true; }, remove() { this.shown = false; }, contains() { return this.shown; }, toggle(_name, value) { this.shown = Boolean(value); return this.shown; } } });
-  const nodes = Object.fromEntries(['rm-share', 'rm-title', 'rm-sub', 'rm-canvas', 'rm-rpg-log', 'rm-battleship-replay', 'rm-bs-status', 'rm-bs-fleets', 'rm-bs-grid-1', 'rm-bs-grid-2', 'rm-bs-player-1', 'rm-bs-player-2', 'rm-bs-log', 'rm-play-btn', 'rm-slider', 'rm-step-text', 'replay-modal'].map(id => [id, node()]));
+  const nodes = Object.fromEntries(['rm-share', 'rm-title', 'rm-sub', 'rm-canvas', 'rm-rpg-log', 'rm-battleship-replay', 'rm-bs-status', 'rm-bs-fleets', 'rm-bs-grid-1', 'rm-bs-grid-2', 'rm-bs-player-1', 'rm-bs-player-2', 'rm-bs-log', 'rm-doudizhu-replay', 'rm-ddz-status', 'rm-ddz-players', 'rm-ddz-table-label', 'rm-ddz-table-cards', 'rm-ddz-log', 'rm-play-btn', 'rm-slider', 'rm-step-text', 'replay-modal'].map(id => [id, node()]));
   const replayBox = node();
   const controls = [node(), nodes['rm-play-btn'], node(), nodes['rm-slider']];
   Object.assign(context, {
@@ -46,6 +46,7 @@ function prepare(record, { ok = true, missingNodes = false } = {}) {
     gameTypeLabel: type => type, formatStamp: () => '2026-12-07',
     escHtml: text => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;'),
     deepCopyBoard: board => board.map(row => [...row]),
+    doudizhuDisplayLabel: value => ({ 16: '小王', 17: '大王', 15: '2', 14: 'A', 13: 'K', 12: 'Q', 11: 'J' }[Number(value)] || String(value)),
     setInterval: callback => { const id = ++nextTimer; timers.set(id, callback); return id; },
     clearInterval: id => timers.delete(id), playStoneSound() {}
   });
@@ -162,6 +163,32 @@ await check('Card replay explains expanded cards and manual attack targets', asy
   assert.match(expanded, /骷髅战士/);
   assert.match(attack, /敌方英雄/);
   assert.doesNotMatch(attack, /行动 100/);
+});
+await check('Doudizhu archive shows bidding, landlord role, remaining cards and table cards by frame', async () => {
+  const rec = record('DOUDIZHU', [
+    [1, 101, 1], [2, 102, 0], [3, 102, 0],
+    [1, 200, 1, 14], [2, 100, 0], [3, 200, 1, 15]
+  ]);
+  rec.participants = [
+    { name: '地主甲', stone: 1, result: 'WIN' },
+    { name: '农民乙', stone: 2, result: 'LOSE' },
+    { name: '农民丙', stone: 3, result: 'LOSE' }
+  ];
+  const state = prepare(rec); await open();
+  assert.equal(state.nodes['rm-doudizhu-replay'].style.display, 'flex');
+  assert.match(state.nodes['rm-ddz-status'].textContent, /终局/);
+  assert.match(state.nodes['rm-ddz-players'].innerHTML, /地主甲/);
+  assert.match(state.nodes['rm-ddz-players'].innerHTML, /19 张/);
+  assert.match(state.nodes['rm-ddz-table-label'].textContent, /农民丙/);
+  assert.match(state.nodes['rm-ddz-table-cards'].innerHTML, /2/);
+  context.rmSeek(5);
+  assert.match(state.nodes['rm-ddz-table-label'].textContent, /过牌/);
+  assert.match(state.nodes['rm-ddz-table-cards'].innerHTML, /A/);
+  context.rmSeek(1);
+  assert.match(state.nodes['rm-ddz-status'].textContent, /叫分阶段/);
+  assert.match(state.nodes['rm-ddz-table-label'].textContent, /叫 1 分/);
+  assert.match(state.nodes['rm-ddz-log'].innerHTML, /叫 1 分地主/);
+  assert.equal(state.nodes['rm-rpg-log'].style.display, 'none');
 });
 await check('Battleship archive keeps deployments secret until terminal frame and restores fleet by seat', async () => {
   const rec = record('BATTLESHIP', [[1, 100, 0, 0, 1, 0], [2, 100, 0, 0, 2, 0],

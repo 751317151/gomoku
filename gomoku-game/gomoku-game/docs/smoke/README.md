@@ -1,5 +1,9 @@
 # 端到端冒烟脚本（真实 WebSocket 对局）
 
+## 斗地主公开存档独立牌桌复盘 v181
+
+运行 node docs/smoke/smoke-record-replay-empty.mjs，生产复盘回归 **61/61**；打包 JAR 运行 node docs/smoke/smoke-ui-doudizhu-isolated.mjs 的真实斗地主/协议专项 **7/7**，证据写入 target/ui-doudizhu-*。新增斗地主案例覆盖叫分阶段、地主/农民与叫分、各席公开余牌、出牌牌面、过牌保留牌面及两家连续过牌后的重新领出；零行动、旧记录和其它玩法兼容性继续受同一套门禁保护。静态资源缓存为 ?v=181 / gomoku-shell-v113。
+
 ## 海战公开存档逐帧复盘 v179
 
 运行 node --max-old-space-size=128 docs/smoke/smoke-ui-battleship-replay.mjs。隔离打包服务配合浏览器，验证公开存档双海域与舰队终局揭晓、布舰和中间帧隐私、命中/落空坐标、Home/End/滑杆/播放/暂停、倒退撤销未来信息、390px 手机布局与控件可达性，并确认其它 HTML 玩法仍用原文字战报。截图和运行结果写入独立 target/ui-battleship-replay-* 目录。生产回归 smoke-record-replay-empty.mjs 将海战逐帧保密及席位映射检查纳入默认项目门禁。

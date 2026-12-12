@@ -6721,7 +6721,7 @@ function openRecordReplay(id, gameType) {
       const isHtmlModule = !!(mc && mc.html);
       const isBattleship = rmGameType === 'BATTLESHIP';
       const isBlackjack = rmGameType === 'BLACKJACK';
-      configureRecordReplayPresentation(isHtmlModule, isBattleship, isBlackjack, completeEmpty);
+      configureRecordReplayPresentation(isHtmlModule, isBattleship, isBlackjack, rmGameType === 'DOUDIZHU', completeEmpty);
       if (mc && cvs && !isHtmlModule) {
         const w = mc.canvasWidth ? mc.canvasWidth() : (mc.canvasSize ? mc.canvasSize() : 0);
         const h = mc.canvasHeight ? mc.canvasHeight() : (mc.canvasSize ? mc.canvasSize() : 0);
@@ -6751,19 +6751,22 @@ function openRecordReplay(id, gameType) {
     .catch(() => alert('对局记录加载失败'));
 }
 
-function configureRecordReplayPresentation(isHtmlModule, isBattleship, isBlackjack, completeEmpty) {
+function configureRecordReplayPresentation(isHtmlModule, isBattleship, isBlackjack, isDoudizhu, completeEmpty) {
   const cvs = document.getElementById('rm-canvas');
   const rpgLogEl = document.getElementById('rm-rpg-log');
   const battleshipReplayEl = document.getElementById('rm-battleship-replay');
   const blackjackReplayEl = document.getElementById('rm-blackjack-replay');
+  const doudizhuReplayEl = document.getElementById('rm-doudizhu-replay');
   const replayBox = document.querySelector?.('.replay-modal-box');
   if (cvs) cvs.style.display = isHtmlModule ? 'none' : '';
-  if (rpgLogEl) rpgLogEl.style.display = isHtmlModule && !completeEmpty && !isBattleship && !isBlackjack ? 'block' : 'none';
+  if (rpgLogEl) rpgLogEl.style.display = isHtmlModule && !completeEmpty && !isBattleship && !isBlackjack && !isDoudizhu ? 'block' : 'none';
   if (battleshipReplayEl) battleshipReplayEl.style.display = isBattleship ? 'flex' : 'none';
   if (blackjackReplayEl) blackjackReplayEl.style.display = isBlackjack ? 'flex' : 'none';
+  if (doudizhuReplayEl) doudizhuReplayEl.style.display = isDoudizhu ? 'flex' : 'none';
   if (replayBox) {
     replayBox.classList.toggle('is-battleship-replay', isBattleship);
     replayBox.classList.toggle('is-blackjack-replay', isBlackjack);
+    replayBox.classList.toggle('is-doudizhu-replay', isDoudizhu);
   }
 }
 
@@ -7162,6 +7165,104 @@ function drawBattleshipRecordReplay() {
   }
 }
 
+function drawDoudizhuRecordReplay() {
+  const status = document.getElementById('rm-ddz-status');
+  const playersEl = document.getElementById('rm-ddz-players');
+  const labelEl = document.getElementById('rm-ddz-table-label');
+  const cardsEl = document.getElementById('rm-ddz-table-cards');
+  const logEl = document.getElementById('rm-ddz-log');
+  const counts = Array.from({ length: rmPlayerCount + 1 }, () => 17);
+  const bids = Array.from({ length: rmPlayerCount + 1 }, () => 0);
+  const active = Array.from({ length: rmPlayerCount + 1 }, () => true);
+  let bidding = true, bidTurns = 0, highestBid = 0, landlord = 0;
+  let lastSide = 0, lastPlaySide = 0, lastCards = [], lastLabel = '', consecutivePasses = 0;
+  let redeals = 0;
+  const label = value => doudizhuDisplayLabel(Number(value));
+  const comboLabel = cards => {
+    const values = (cards || []).map(Number);
+    if (!values.length) return '';
+    const unique = [...new Set(values)].sort((a, b) => a - b);
+    if (values.length === 2 && unique.includes(16) && unique.includes(17)) return '王炸';
+    if (values.length === 4 && unique.length === 1) return '炸弹';
+    if (values.length === 1) return '单张';
+    if (values.length === 2 && unique.length === 1) return '对子';
+    if (values.length === 3 && unique.length === 1) return '三张';
+    return '出牌';
+  };
+  for (let i = 0; i < rmIndex; i++) {
+    const mv = rmMoves[i];
+    if (!Array.isArray(mv)) continue;
+    const side = Number(mv[0]);
+    if (!Number.isInteger(side) || side < 1 || side > rmPlayerCount) continue;
+    const action = Number(mv[1]);
+    if (action === 101 || action === 102) {
+      if (!bidding) continue;
+      if (action === 101) {
+        const bid = Number(mv[2]) || 0;
+        if (bid > highestBid) { highestBid = bid; landlord = side; bids[side] = bid; }
+      }
+      bidTurns++;
+      if (highestBid === 3 || bidTurns >= 3) {
+        if (highestBid > 0) {
+          bidding = false;
+          counts[landlord] += 3;
+        } else {
+          redeals++;
+          bidTurns = 0;
+          highestBid = 0;
+          landlord = 0;
+          for (let s = 1; s <= rmPlayerCount; s++) bids[s] = 0;
+        }
+      }
+      lastSide = side; lastLabel = action === 101 ? '叫 ' + (mv[2] || 0) + ' 分' : '不叫';
+    } else if (!bidding && action === 200) {
+      const size = Math.max(0, Number(mv[2]) || 0);
+      const cards = mv.slice(3, 3 + size).map(Number).filter(Number.isFinite);
+      counts[side] = Math.max(0, counts[side] - cards.length);
+      lastSide = side; lastPlaySide = side; lastCards = cards; lastLabel = comboLabel(cards); consecutivePasses = 0;
+    } else if (!bidding && action === 100) {
+      lastSide = side; consecutivePasses++;
+      if (consecutivePasses >= 2 && lastPlaySide) {
+        lastCards = [];
+        lastLabel = '两家过牌 · 重新领出';
+        lastPlaySide = 0;
+      } else {
+        lastLabel = '过牌 · 保留场上牌面';
+      }
+    } else if (action < 0) {
+      active[side] = false;
+    }
+  }
+  const terminal = rmIndex === rmMoves.length;
+  const phase = bidding ? '叫分阶段' : '出牌阶段';
+  if (status) status.textContent = terminal
+    ? '终局 · ' + (rmMoves.length ? '共 ' + rmMoves.length + ' 个公开行动' : '尚无行动')
+    : '第 ' + rmIndex + ' / ' + rmMoves.length + ' 个公开行动 · ' + phase;
+  if (redeals) status.textContent += ' · 重发牌 ' + redeals + ' 次';
+  if (playersEl) playersEl.innerHTML = Array.from({ length: rmPlayerCount }, (_, index) => {
+    const side = index + 1;
+    const result = terminal && rmPlayerResults[side - 1] ? ({ WIN: '胜', LOSE: '负', DRAW: '和' }[rmPlayerResults[side - 1]] || rmPlayerResults[side - 1]) : '';
+    const role = landlord === side ? '地主' : landlord ? '农民' : '等待定地主';
+    const bid = bids[side] ? ' · 叫 ' + bids[side] + ' 分' : '';
+    return '<article class="rm-ddz-player ' + (side === lastSide ? 'is-current' : '') + '"><div class="rm-ddz-player-head"><strong>'
+      + escHtml(rmPlayerNames[index] || ('玩家 ' + side)) + '</strong><span>第 ' + side + ' 席</span></div>'
+      + '<div class="rm-ddz-player-count">' + counts[side] + ' 张</div><div class="rm-ddz-player-meta">'
+      + escHtml(role + bid + (result ? ' · ' + result : '')) + '</div></article>';
+  }).join('');
+  if (labelEl) labelEl.textContent = lastSide ? (rmPlayerNames[lastSide - 1] || ('玩家 ' + lastSide)) + ' · ' + lastLabel : '自由出牌';
+  if (cardsEl) cardsEl.innerHTML = lastCards.length
+    ? lastCards.map(value => '<span class="rm-ddz-card"><strong>' + escHtml(label(value)) + '</strong></span>').join('')
+    : '<span class="rm-ddz-empty">' + (lastLabel || '尚无场上牌面') + '</span>';
+  if (logEl) {
+    logEl.innerHTML = rmMoves.slice(0, rmIndex).map((mv, i) => {
+      const side = Number(mv?.[0]);
+      return '<div' + (i === rmIndex - 1 ? ' class="is-current"' : '') + '>' + (i + 1) + '. '
+        + escHtml(rmPlayerNames[side - 1] || ('玩家 ' + side)) + ' ' + escHtml(replayActionText('DOUDIZHU', mv)) + '</div>';
+    }).join('') || '<div>还没有可回放的行动</div>';
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+}
+
 /** 按 rmIndex 重建盘面 */
 function rmDraw() {
   const m = window.GameModules[rmGameType];
@@ -7181,6 +7282,14 @@ function rmDraw() {
       if (slider) slider.value = rmIndex;
       const stepText = document.getElementById('rm-step-text');
       if (stepText) stepText.textContent = rmIndex + '/' + rmMoves.length;
+      return;
+    }
+    if (rmGameType === 'DOUDIZHU') {
+      drawDoudizhuRecordReplay();
+      const sliderDdz = document.getElementById('rm-slider');
+      if (sliderDdz) sliderDdz.value = rmIndex;
+      const stepTextDdz = document.getElementById('rm-step-text');
+      if (stepTextDdz) stepTextDdz.textContent = rmIndex + '/' + rmMoves.length;
       return;
     }
     const logEl = document.getElementById('rm-rpg-log');

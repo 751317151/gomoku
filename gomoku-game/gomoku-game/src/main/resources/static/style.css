@@ -2189,6 +2189,31 @@
   .rm-bs-log { width: auto; max-height: 150px; }
   .replay-modal-box.is-battleship-replay .replay-modal-ctrl { position: sticky; bottom: -16px; z-index: 2; padding: 9px 0 2px; border-top: 1px solid var(--border); background: var(--surface); }
 
+  .rm-doudizhu-replay { width: min(820px, 100%); display: flex; flex-direction: column; gap: 12px; }
+  .rm-ddz-status { padding: 9px 12px; border: 1px solid #6b5a35; border-radius: 7px; background: #2a2112; color: #f2d28b; font-size: .8rem; }
+  .rm-ddz-players { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+  .rm-ddz-player { min-width: 0; padding: 11px; border: 1px solid #3e5c4b; border-radius: 9px; background: #10271e; color: #eee6d6; }
+  .rm-ddz-player.is-current { border-color: #e4ca8d; box-shadow: 0 0 0 1px rgba(228,202,141,.2) inset; }
+  .rm-ddz-player-head { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+  .rm-ddz-player-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #e9e0c7; font-size: .82rem; }
+  .rm-ddz-player-head span, .rm-ddz-player-meta { color: #aebfae; font-size: .68rem; }
+  .rm-ddz-player-count { margin: 8px 0 3px; color: #ecd499; font: 700 1.35rem Georgia, serif; }
+  .rm-ddz-table { padding: 11px; border: 1px solid #355243; border-radius: 9px; background: #0b2118; }
+  .rm-ddz-table-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 9px; }
+  .rm-ddz-table-head h3 { margin: 0; color: #ecd499; font: 700 .95rem Georgia, serif; }
+  .rm-ddz-table-head span { color: #aebfae; font-size: .72rem; }
+  .rm-ddz-cards { display: flex; flex-wrap: wrap; gap: 7px; min-height: 58px; align-items: center; }
+  .rm-ddz-card { display: flex; align-items: center; justify-content: center; width: 42px; height: 54px; color: #1d2a22; background: #f5efdc; border: 2px solid #d9cba5; border-radius: 7px; box-shadow: 0 3px 0 #06140e; }
+  .rm-ddz-card strong { font: 700 1rem Georgia, serif; }
+  .rm-ddz-empty { color: #9fb3a2; font-size: .75rem; }
+  .rm-ddz-log { width: auto; max-height: 180px; }
+  .replay-modal-box.is-doudizhu-replay { max-width: 900px; }
+  .replay-modal-box.is-doudizhu-replay .replay-modal-ctrl { position: sticky; bottom: -16px; z-index: 2; padding: 9px 0 2px; border-top: 1px solid var(--border); background: var(--surface); }
+  @media (max-width: 560px) {
+    .rm-ddz-players { grid-template-columns: 1fr; }
+    .rm-ddz-player-count { display: inline-block; margin-right: 8px; }
+  }
+
   /* === 卡牌对战面板 === */
   /* 与 RPG 面板同样与画布互斥；卡牌元素多，纵向排布 + 横向滚动的手牌区 */
   .card-panel {
