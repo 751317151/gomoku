@@ -2240,6 +2240,34 @@
     .rm-uno-player-count { display: inline-block; margin-right: 8px; }
   }
 
+  .rm-high-card-replay { width: min(860px, 100%); display: flex; flex-direction: column; gap: 12px; }
+  .rm-hc-status { padding: 9px 12px; border: 1px solid #5d4c75; border-radius: 7px; background: #211a31; color: #ead7ff; font-size: .8rem; }
+  .rm-hc-players { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 9px; }
+  .rm-hc-player { min-width: 0; padding: 11px; border: 1px solid #4b4564; border-radius: 9px; background: #19172a; color: #eee6d6; }
+  .rm-hc-player.is-current { border-color: #e4ca8d; box-shadow: 0 0 0 1px rgba(228,202,141,.2) inset; }
+  .rm-hc-player-head { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+  .rm-hc-player-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #e9e0c7; font-size: .82rem; }
+  .rm-hc-player-head span, .rm-hc-player-meta { color: #b5aec7; font-size: .68rem; }
+  .rm-hc-player-score { margin: 8px 0 3px; color: #ecd499; font: 700 1.35rem Georgia, serif; }
+  .rm-hc-player-score small { font-size: .7rem; }
+  .rm-hc-round { padding: 11px; border: 1px solid #4b4564; border-radius: 9px; background: #151326; }
+  .rm-hc-round-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 9px; }
+  .rm-hc-round-head h3 { margin: 0; color: #ecd499; font: 700 .95rem Georgia, serif; }
+  .rm-hc-round-head span { color: #b5aec7; font-size: .72rem; }
+  .rm-hc-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; min-height: 74px; }
+  .rm-hc-card { display: flex; flex-direction: column; gap: 4px; padding: 9px; border: 1px solid #494465; border-radius: 8px; background: #211d36; }
+  .rm-hc-card.is-winner { border-color: #e4ca8d; background: #30283b; }
+  .rm-hc-card strong { color: #eee6d6; font-size: .78rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rm-hc-card span { color: #ead7ff; font: 700 1rem Georgia, serif; }
+  .rm-hc-card small, .rm-hc-empty { color: #b5aec7; font-size: .68rem; }
+  .rm-hc-log { width: auto; max-height: 180px; }
+  .replay-modal-box.is-high-card-replay { max-width: 920px; }
+  .replay-modal-box.is-high-card-replay .replay-modal-ctrl { position: sticky; bottom: -16px; z-index: 2; padding: 9px 0 2px; border-top: 1px solid var(--border); background: var(--surface); }
+  @media (max-width: 560px) {
+    .rm-hc-players { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .rm-hc-player-score { display: inline-block; margin-right: 8px; }
+  }
+
   /* === 卡牌对战面板 === */
   /* 与 RPG 面板同样与画布互斥；卡牌元素多，纵向排布 + 横向滚动的手牌区 */
   .card-panel {

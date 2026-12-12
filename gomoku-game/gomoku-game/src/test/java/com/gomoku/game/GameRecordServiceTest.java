@@ -254,6 +254,33 @@ class GameRecordServiceTest {
     }
 
     @Test
+    void highCardReplaySnapshotSurvivesArchiveAndPublicHistoryRedactsChoices() throws Exception {
+        Path dir = Files.createTempDirectory("record-high-card");
+        GameRecordService svc = new GameRecordService(dir);
+        svc.init();
+        GameRecord rec = new GameRecord();
+        rec.setGameType("HIGH_CARD"); rec.setRoomId("ROOM-HC-ARCHIVE"); rec.setMoveCount(2);
+        rec.getParticipants().add(new GameRecord.Participant("p1", "甲", 1, "WIN", false, 1200, 1200, 0));
+        rec.getParticipants().add(new GameRecord.Participant("p2", "乙", 2, "LOSE", false, 1200, 1200, 0));
+        rec.setMoveHistory(new java.util.ArrayList<>(List.of(new int[]{1, 9, 1, 1}, new int[]{2, 4, 1, 0})));
+        rec.setHighCardReplay(new GameRecord.HighCardReplaySnapshot(
+                List.of(10, 10),
+                List.of(new GameRecord.HighCardRound(1, 1, List.of(
+                        new GameRecord.HighCardSeat(1, true, 9, 18, true, 1),
+                        new GameRecord.HighCardSeat(2, true, 4, 4, false, 0))))));
+        svc.saveAsync(rec); svc.flushForTest();
+        GameRecord loaded = svc.getRecord(rec.getId());
+        assertNotNull(loaded.getHighCardReplay());
+        assertEquals(18, loaded.getHighCardReplay().getRounds().get(0).getPlayers().get(0).getEffectiveCard());
+        GameRecord publicRecord = svc.getPublicRecord(rec.getId());
+        assertEquals(-2, publicRecord.getMoveHistory().get(0)[1]);
+        assertEquals(-1, publicRecord.getMoveHistory().get(0)[3]);
+        assertEquals(9, publicRecord.getHighCardReplay().getRounds().get(0).getPlayers().get(0).getCard());
+        publicRecord.getHighCardReplay().getRounds().get(0).getPlayers().get(0).setCard(77);
+        assertEquals(9, svc.getPublicRecord(rec.getId()).getHighCardReplay().getRounds().get(0).getPlayers().get(0).getCard());
+    }
+
+    @Test
     void indexReloadsFromDisk() throws Exception {
         Path dir = Files.createTempDirectory("record-reload");
         GameRecordService first = new GameRecordService(dir);

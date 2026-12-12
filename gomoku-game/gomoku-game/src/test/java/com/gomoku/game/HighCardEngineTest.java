@@ -164,4 +164,22 @@ class HighCardEngineTest {
         List<Map<String, Object>> players = (List<Map<String, Object>>) view.get("players");
         assertEquals(true, players.get(0).get("aceAvailable"));
     }
+
+    @Test
+    void publicReplaySnapshotOnlyContainsCompletedRoundReveals() {
+        HighCardEngine engine = game(2);
+        assertTrue(engine.applyMove(MoveCommand.withTarget(HighCardEngine.ACE_ACTION, 1, 9), 1));
+        GameRecord.HighCardReplaySnapshot pending = engine.getHighCardReplaySnapshot();
+        assertEquals(2, pending.getInitialHandCounts().size());
+        assertTrue(pending.getRounds().isEmpty(), "未完成整轮不能公开暗选牌");
+        assertTrue(engine.applyMove(MoveCommand.action(4), 2));
+        GameRecord.HighCardReplaySnapshot revealed = engine.getHighCardReplaySnapshot();
+        assertEquals(1, revealed.getRounds().size());
+        GameRecord.HighCardSeat first = revealed.getRounds().get(0).getPlayers().get(0);
+        assertEquals(9, first.getCard());
+        assertEquals(18, first.getEffectiveCard());
+        assertTrue(first.isAce());
+        revealed.getRounds().get(0).getPlayers().get(0).setCard(99);
+        assertEquals(9, engine.getHighCardReplaySnapshot().getRounds().get(0).getPlayers().get(0).getCard());
+    }
 }

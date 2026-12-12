@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="棋战大厅">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=182">
+<link rel="stylesheet" href="style.css?v=183">
 </head>
 <body>
 
@@ -506,6 +506,15 @@
           <div class="rm-uno-table-card" id="rm-uno-table"></div>
         </section>
         <div class="rm-rpg-log rm-uno-log" id="rm-uno-log" aria-label="UNO 行动记录"></div>
+      </section>
+      <section class="rm-high-card-replay" id="rm-high-card-replay" style="display:none" aria-label="比大小复盘">
+        <div class="rm-hc-status" id="rm-hc-status" role="status" aria-live="polite"></div>
+        <div class="rm-hc-players" id="rm-hc-players" aria-label="比大小座位状态"></div>
+        <section class="rm-hc-round" aria-label="本轮揭晓">
+          <div class="rm-hc-round-head"><h3>本轮揭晓</h3><span id="rm-hc-round-label"></span></div>
+          <div class="rm-hc-cards" id="rm-hc-cards"></div>
+        </section>
+        <div class="rm-rpg-log rm-hc-log" id="rm-hc-log" aria-label="比大小行动记录"></div>
       </section>
     </div>
     <div class="replay-modal-ctrl">
@@ -1091,16 +1100,16 @@
 
 </main>
 
-  <script src="js/games.js?v=182"></script>
-  <script src="js/hidden-info-games.js?v=182"></script>
-  <script src="js/protocol-codec.js?v=182"></script>
-  <script src="js/lobby-games.js?v=182"></script>
-  <script src="js/lobby-leaderboard.js?v=182"></script>
-  <script src="js/lobby-history.js?v=182"></script>
-  <script src="js/room-waiting.js?v=182"></script>
-  <script src="js/high-card.js?v=182"></script>
-  <script src="js/blackjack.js?v=182"></script>
-  <script src="js/account.js?v=182"></script>
-  <script src="app.js?v=182"></script>
+  <script src="js/games.js?v=183"></script>
+  <script src="js/hidden-info-games.js?v=183"></script>
+  <script src="js/protocol-codec.js?v=183"></script>
+  <script src="js/lobby-games.js?v=183"></script>
+  <script src="js/lobby-leaderboard.js?v=183"></script>
+  <script src="js/lobby-history.js?v=183"></script>
+  <script src="js/room-waiting.js?v=183"></script>
+  <script src="js/high-card.js?v=183"></script>
+  <script src="js/blackjack.js?v=183"></script>
+  <script src="js/account.js?v=183"></script>
+  <script src="app.js?v=183"></script>
 </body>
 </html>

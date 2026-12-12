@@ -134,9 +134,36 @@ await withGameBrowser('ui-high-card', async ({ browser, ws, guest, api, out, che
     const list = await api('/api/games?gameType=HIGH_CARD&limit=10');
     const summary = list.find(r => r.roomId === room); check('自然对局进入历史列表', !!summary, list);
     const record = await api('/api/games/' + encodeURIComponent(summary.id));
-    check('落盘记录保留同一20步、四个王牌且不误标排位', record.moveHistory.length === 20 && !record.ranked
-      && JSON.stringify(record.moveHistory) === JSON.stringify(watcher.result.moveHistory));
+    check('公开归档保留20步但逐条脱敏暗选牌值和王牌标记', record.moveHistory.length === 20 && !record.ranked
+      && record.moveHistory.every(move => move[1] === -2 && move[3] === -1));
+    check('归档揭晓快照与真实五轮公开结果逐席一致', record.highCardReplay?.rounds?.length === 5
+      && record.highCardReplay.rounds.every((round, index) => {
+        const liveRound = final.roundResults[index];
+        return round.round === liveRound.round && round.points === liveRound.points
+          && round.players.every(seat => {
+            const liveSeat = liveRound.players.find(player => player.side === seat.side);
+            return liveSeat && seat.active === liveSeat.active && seat.card === liveSeat.card
+              && seat.effectiveCard === liveSeat.effectiveCard && seat.ace === liveSeat.ace && seat.points === liveSeat.points;
+          });
+      }));
     writeFileSync(join(out, 'natural-game.json'), JSON.stringify({ room, ownSide, record, view: final }, null, 2));
+    await a.eval('openRecordReplay(' + JSON.stringify(summary.id) + ',"HIGH_CARD");true');
+    await until(() => a.eval('document.getElementById("replay-modal").classList.contains("show")&&rmHighCardReplay?.rounds?.length===5'), '公开高牌存档牌桌复盘');
+    check('真实存档复盘在末帧显示四席及决胜轮王牌翻倍', await a.eval('rmIndex===20&&document.getElementById("rm-high-card-replay").style.display==="flex"'
+      + '&&document.getElementById("rm-hc-round-label").textContent.includes("第 5 轮 · 2 分")'
+      + '&&document.querySelectorAll("#rm-hc-cards .rm-hc-card").length===4'
+      + '&&document.getElementById("rm-hc-cards").textContent.includes("10 ×2 = 20")'));
+    await a.eval('rmSeek(8)');
+    check('滑回已揭晓轮显示快照牌面', await a.eval('document.getElementById("rm-hc-round-label").textContent.includes("第 2 轮 · 1 分")'
+      + '&&document.getElementById("rm-hc-cards").textContent.includes("4")'));
+    await a.eval('rmSeek(0)');
+    check('回到开局帧隐藏后续牌面', await a.eval('document.getElementById("rm-hc-round-label").textContent==="尚未完成一轮"'
+      + '&&document.getElementById("rm-hc-cards").textContent.includes("本轮所有暗选提交后才会揭晓")'));
+    await a.viewport(390); await a.shot('archive-replay-390');
+    const replayLayout = await a.eval('(()=>{const r=document.querySelector(".replay-modal-box").getBoundingClientRect();return {width:innerWidth,page:document.documentElement.scrollWidth,left:r.left,right:r.right};})()');
+    check('390px存档复盘保持在视口内且无横向溢出', replayLayout.width === 390 && replayLayout.page <= 391
+      && replayLayout.left >= 0 && replayLayout.right <= 391, replayLayout);
+    await a.viewport(1280); await a.click('#replay-modal .replay-modal-head button:last-child');
     await a.click('#gameover-overlay .btn-review');
     await a.eval('document.getElementById("hc-history").scrollIntoView({block:"start"});true'); await a.shot('final-rounds');
     await leave(b); await leave(a);
@@ -153,7 +180,10 @@ await withGameBrowser('ui-high-card', async ({ browser, ws, guest, api, out, che
       && p.view.roundResults.length === 5 && p.view.players.every(seat => seat.score === 6)));
     const eightList = await api('/api/games?gameType=HIGH_CARD&limit=10');
     const eightRecord = await api('/api/games/' + encodeURIComponent(eightList.find(r => r.roomId === eightRoom).id));
-    check('八席40步与八个王牌真实保存', eightRecord.moveHistory.length === 40 && eightRecord.moveHistory.filter(m => m[3] === 1).length === 8);
+    check('八席40步公开行动脱敏且快照保留五轮八席揭晓', eightRecord.moveHistory.length === 40
+      && eightRecord.moveHistory.every(move => move[1] === -2 && move[3] === -1)
+      && eightRecord.highCardReplay?.rounds?.length === 5
+      && eightRecord.highCardReplay.rounds.every(round => round.players.length === 8));
     writeFileSync(join(out, 'eight-game.json'), JSON.stringify(eightRecord, null, 2));
     await leave(a);
 

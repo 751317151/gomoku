@@ -1,5 +1,19 @@
 # 端到端冒烟脚本（真实 WebSocket 对局）
 
+## 比大小公开存档独立牌桌复盘 v183
+
+运行 `node docs/smoke/smoke-record-replay-empty.mjs`。生产复盘回归覆盖完整轮揭晓、未完成轮暗选脱敏、弃权后的历史重建、旧记录兼容和复盘交互；归档快照只包含已完成轮次，公开详情继续脱敏原始暗选牌值及王牌标记。当前回归 **64/64**。静态资源缓存为 ?v=183 / gomoku-shell-v115。
+
+从应用目录打包后运行真实浏览器/协议专项：
+
+~~~powershell
+$env:JAR_PATH='target/gomoku-game-1.0-SNAPSHOT.jar'
+$env:OUT_DIR='target/v183-high-card-archive'
+node docs/smoke/smoke-ui-high-card.mjs
+~~~
+
+最终冻结 JAR 通过 **34/34**：四人和八人自然完局、公开接口暗选脱敏与逐轮快照一致、零帧/历史帧/终局牌桌、390px 手机布局、重连、观战和退出；浏览器/控制台无错误。截图与 JSON 证据位于 `target/ui-high-card-d3e70bae-5c8f-4a92-a97f-3d235375dbfa/`，390px复盘截图已查看。完整门禁与 JAR 指纹见根目录 `PROGRESS.md` v183。
+
 ## UNO 公开存档独立牌桌复盘 v182
 
 运行 node docs/smoke/smoke-record-replay-empty.mjs，生产复盘回归 **62/62**，覆盖 UNO 开局公开快照、各席余牌、顶牌、当前颜色、方向、摸牌、换手、UNO 和终局帧；生产脚本同时保护旧记录、零行动记录及其它玩法兼容性。打包 JAR 后运行 node docs/smoke/smoke-ui-uno.mjs，真实双端对局与复盘专项 **25/25**，验证复盘打开、桌面/390px 布局、重连和操作隐私，证据目录为 target/uno-live-182。静态资源缓存为 ?v=182 / gomoku-shell-v114。

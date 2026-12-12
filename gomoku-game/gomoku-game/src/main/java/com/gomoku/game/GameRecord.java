@@ -60,6 +60,8 @@ public class GameRecord {
     private BlackjackReplaySnapshot blackjackReplay;
     /** UNO 公开复盘快照：只保存手牌数量与公开顶牌，不保存任何私牌内容。 */
     private UnoReplaySnapshot unoReplay;
+    /** 比大小公开复盘快照：只保存整轮揭晓后的牌面，不保存未揭晓暗选。 */
+    private HighCardReplaySnapshot highCardReplay;
 
     public static class BlackjackReplaySnapshot {
         private List<List<Integer>> playerHands;
@@ -112,6 +114,77 @@ public class GameRecord {
         public void setInitialActiveColor(int value) { initialActiveColor = value; }
         public int getInitialDirection() { return initialDirection; }
         public void setInitialDirection(int value) { initialDirection = value; }
+    }
+
+    public static class HighCardReplaySnapshot {
+        private List<Integer> initialHandCounts;
+        private List<HighCardRound> rounds;
+
+        public HighCardReplaySnapshot() {}
+
+        public HighCardReplaySnapshot(List<Integer> initialHandCounts, List<HighCardRound> rounds) {
+            this.initialHandCounts = initialHandCounts;
+            this.rounds = rounds;
+        }
+
+        public List<Integer> getInitialHandCounts() { return initialHandCounts; }
+        public void setInitialHandCounts(List<Integer> value) { initialHandCounts = value; }
+        public List<HighCardRound> getRounds() { return rounds; }
+        public void setRounds(List<HighCardRound> value) { rounds = value; }
+    }
+
+    public static class HighCardRound {
+        private int round;
+        private int points;
+        private List<HighCardSeat> players;
+
+        public HighCardRound() {}
+
+        public HighCardRound(int round, int points, List<HighCardSeat> players) {
+            this.round = round;
+            this.points = points;
+            this.players = players;
+        }
+
+        public int getRound() { return round; }
+        public void setRound(int value) { round = value; }
+        public int getPoints() { return points; }
+        public void setPoints(int value) { points = value; }
+        public List<HighCardSeat> getPlayers() { return players; }
+        public void setPlayers(List<HighCardSeat> value) { players = value; }
+    }
+
+    public static class HighCardSeat {
+        private int side;
+        private boolean active;
+        private int card;
+        private int effectiveCard;
+        private boolean ace;
+        private int points;
+
+        public HighCardSeat() {}
+
+        public HighCardSeat(int side, boolean active, int card, int effectiveCard, boolean ace, int points) {
+            this.side = side;
+            this.active = active;
+            this.card = card;
+            this.effectiveCard = effectiveCard;
+            this.ace = ace;
+            this.points = points;
+        }
+
+        public int getSide() { return side; }
+        public void setSide(int value) { side = value; }
+        public boolean isActive() { return active; }
+        public void setActive(boolean value) { active = value; }
+        public int getCard() { return card; }
+        public void setCard(int value) { card = value; }
+        public int getEffectiveCard() { return effectiveCard; }
+        public void setEffectiveCard(int value) { effectiveCard = value; }
+        public boolean isAce() { return ace; }
+        public void setAce(boolean value) { ace = value; }
+        public int getPoints() { return points; }
+        public void setPoints(int value) { points = value; }
     }
 
     /**
@@ -248,4 +321,7 @@ public class GameRecord {
 
     public UnoReplaySnapshot getUnoReplay() { return unoReplay; }
     public void setUnoReplay(UnoReplaySnapshot unoReplay) { this.unoReplay = unoReplay; }
+
+    public HighCardReplaySnapshot getHighCardReplay() { return highCardReplay; }
+    public void setHighCardReplay(HighCardReplaySnapshot highCardReplay) { this.highCardReplay = highCardReplay; }
 }

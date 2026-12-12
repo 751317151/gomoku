@@ -1,5 +1,12 @@
 # 进度记录
 
+## 2026-12-12：比大小公开存档独立牌桌复盘 v183
+
+- 新增 HIGH_CARD 专用公开存档复盘：逐帧呈现已完成轮次的牌值、王牌翻倍、得分和各席余牌；从引擎已揭晓轮次快照生成，不从仍在进行的暗选行动推断牌值。公开详情中的暗选牌值和王牌标记脱敏，原始服务端归档不变；旧记录无快照时保留原行动日志路径。
+- 新增引擎快照与归档深拷贝、公开历史脱敏、弃权结束归档和前端逐帧回归；修复最后一名对手在进行中轮次认输时误增揭晓数的问题。完整项目门禁 `pwsh -NoProfile -File scripts/verify-project.ps1 -SkipDocker -InProcessTests` 通过：**125 类 / 1,161 项 Java**，失败、错误、跳过均为 0；Docker 按命令参数跳过。生产复盘回归 **64/64**，`mvn -q -DskipTests package` 与 `git diff --check` 通过；JAR SHA-256 `142B8D52C68E52AC3C0E6B76D2290B431934A67AFA861982C4F63B4D3641C9BF`（38,245,673 bytes）。
+- 同一冻结 JAR 的真实四人/八人浏览器与协议回归 **34/34**：公开 API 仅返回已完成轮次快照并脱敏所有暗选牌值及王牌标记；逐帧回到开局可隐藏后续牌面；覆盖390px复盘、重连、观战和弃权，无浏览器/控制台异常。最终证据 `gomoku-game/gomoku-game/target/ui-high-card-d3e70bae-5c8f-4a92-a97f-3d235375dbfa/`，脚本结果 `gomoku-game/gomoku-game/target/v183-high-card-browser-final.log`；390px复盘截图已查看。缓存更新至 ?v=183 / gomoku-shell-v115。
+- 首次浏览器运行发现旧八人归档断言仍期待公开明文牌值；将检查更新为公开脱敏与五轮快照契约后，同一冻结 JAR 完整重跑通过。初次运行证据单独留在 `gomoku-game/gomoku-game/target/ui-high-card-07591b2a-95c9-42da-bc0c-ba7555e66427/`。
+
 ## 2026-12-12：UNO 公开存档独立牌桌复盘 v182
 
 - 新增 UNO 公开存档专用复盘牌桌：逐帧展示各席公开手牌数量、顶牌、当前颜色、方向和最近行动；重建摸牌、出牌、喊 UNO、抓 UNO、0 轮转与 7 换手，不暴露具体私牌。

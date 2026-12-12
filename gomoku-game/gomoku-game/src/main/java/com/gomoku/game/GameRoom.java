@@ -1346,6 +1346,9 @@ public class GameRoom {
             if (engine instanceof UnoBattleEngine) {
                 record.setUnoReplay(((UnoBattleEngine) engine).getUnoReplaySnapshot());
             }
+            if (engine instanceof HighCardEngine) {
+                record.setHighCardReplay(((HighCardEngine) engine).getHighCardReplaySnapshot());
+            }
             List<List<int[]>> effects = new ArrayList<>(moveEffectsHistory.size());
             for (List<int[]> e : moveEffectsHistory) {
                 effects.add(new ArrayList<>(e));

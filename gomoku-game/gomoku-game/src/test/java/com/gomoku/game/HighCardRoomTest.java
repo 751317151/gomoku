@@ -8,6 +8,8 @@ import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
 import io.netty.util.ReferenceCountUtil;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -68,6 +70,49 @@ class HighCardRoomTest {
             assertEquals(5, view(sync).getAsJsonArray("roundResults").size());
             assertEquals(6, view(sync).getAsJsonArray("players").get(0).getAsJsonObject().get("score").getAsInt());
             assertEquals(2, table.room.getEngine().getWinningSides().size());
+        }
+    }
+
+    @Test
+    void roomArchiveKeepsCompletedHighCardRoundsWhenFinalPlayerForfeits() throws Exception {
+        Path dir = Files.createTempDirectory("high-card-room-archive");
+        GameRecordService service = new GameRecordService(dir);
+        GameRoom room = new GameRoom("HIGH-CARD-ARCHIVE-ROOM", GameType.HIGH_CARD, true, 3);
+        room.setRecordService(service);
+        Player first = new Player("archive-hc-1", "甲", null);
+        Player second = new Player("archive-hc-2", "乙", null);
+        Player third = new Player("archive-hc-3", "丙", null);
+        try {
+            assertTrue(room.addPlayer(first));
+            assertTrue(room.addPlayer(second));
+            assertTrue(room.addPlayer(third));
+            ReflectionTestUtils.invokeMethod(room, "cancelTurnTimer");
+
+            assertTrue(room.handleCommand(first, MoveCommand.action(7), -1));
+            assertTrue(room.handleCommand(second, MoveCommand.action(3), -1));
+            room.surrender(third);
+
+            List<GameRecord> summaries = service.getRecentGames(10);
+            assertTrue(summaries.isEmpty(), "中途弃权但仍有两名玩家在场时不应提前归档");
+
+            room.surrender(second);
+            summaries = service.getRecentGames(10);
+            assertEquals(1, summaries.size(), "最后一名对手退出后应归档一局");
+            service.flushForTest();
+
+            GameRecord loaded = service.getRecord(summaries.get(0).getId());
+            assertNotNull(loaded);
+            assertNotNull(loaded.getHighCardReplay());
+            assertEquals(1, loaded.getHighCardReplay().getRounds().size(),
+                    "已揭晓的整轮应在最终弃权归档中保留");
+            GameRecord.HighCardRound round = loaded.getHighCardReplay().getRounds().get(0);
+            assertEquals(1, round.getRound());
+            assertEquals(7, round.getPlayers().get(0).getCard());
+            assertEquals(3, round.getPlayers().get(1).getCard());
+            assertFalse(round.getPlayers().get(2).isActive(), "中途退出席位应在揭晓快照中标记为离场");
+        } finally {
+            room.notifyShutdown();
+            service.shutdown();
         }
     }
 

@@ -5023,6 +5023,7 @@ let rmInitialBoard = null; // 随机开局玩法（暗棋）的开局盘面
 let rmTerminalInactiveSides = null; // 新版记录中的公开终局离场席位；旧记录为空
 let rmBlackjackReplay = null;
 let rmUnoReplay = null;
+let rmHighCardReplay = null;
 let rmPlayerResults = [];
 let rmGameType = 'GOMOKU';
 let rmPlayerCount = 2;
@@ -6675,6 +6676,7 @@ function openRecordReplay(id, gameType) {
       rmInitialBoard = Array.isArray(rec.initialBoard) ? rec.initialBoard : null;
       rmBlackjackReplay = rec.blackjackReplay || null;
       rmUnoReplay = rec.unoReplay || null;
+      rmHighCardReplay = rec.highCardReplay || null;
       rmPlayerResults = Array.isArray(rec.participants) ? rec.participants.map(p => p?.result || '') : [];
       rmGameType = rec.gameType || gameType || 'GOMOKU';
       rmPlayerCount = rec.participants?.length || 2;
@@ -6723,7 +6725,7 @@ function openRecordReplay(id, gameType) {
       const isHtmlModule = !!(mc && mc.html);
       const isBattleship = rmGameType === 'BATTLESHIP';
       const isBlackjack = rmGameType === 'BLACKJACK';
-      configureRecordReplayPresentation(isHtmlModule, isBattleship, isBlackjack, rmGameType === 'DOUDIZHU', rmGameType === 'UNO', completeEmpty);
+      configureRecordReplayPresentation(isHtmlModule, isBattleship, isBlackjack, rmGameType === 'DOUDIZHU', rmGameType === 'UNO', rmGameType === 'HIGH_CARD' && !!rmHighCardReplay, completeEmpty);
       if (mc && cvs && !isHtmlModule) {
         const w = mc.canvasWidth ? mc.canvasWidth() : (mc.canvasSize ? mc.canvasSize() : 0);
         const h = mc.canvasHeight ? mc.canvasHeight() : (mc.canvasSize ? mc.canvasSize() : 0);
@@ -6753,25 +6755,28 @@ function openRecordReplay(id, gameType) {
     .catch(() => alert('对局记录加载失败'));
 }
 
-function configureRecordReplayPresentation(isHtmlModule, isBattleship, isBlackjack, isDoudizhu, isUno, completeEmpty) {
+function configureRecordReplayPresentation(isHtmlModule, isBattleship, isBlackjack, isDoudizhu, isUno, isHighCard, completeEmpty) {
   const cvs = document.getElementById('rm-canvas');
   const rpgLogEl = document.getElementById('rm-rpg-log');
   const battleshipReplayEl = document.getElementById('rm-battleship-replay');
   const blackjackReplayEl = document.getElementById('rm-blackjack-replay');
   const doudizhuReplayEl = document.getElementById('rm-doudizhu-replay');
   const unoReplayEl = document.getElementById('rm-uno-replay');
+  const highCardReplayEl = document.getElementById('rm-high-card-replay');
   const replayBox = document.querySelector?.('.replay-modal-box');
   if (cvs) cvs.style.display = isHtmlModule ? 'none' : '';
-  if (rpgLogEl) rpgLogEl.style.display = isHtmlModule && !completeEmpty && !isBattleship && !isBlackjack && !isDoudizhu && !isUno ? 'block' : 'none';
+  if (rpgLogEl) rpgLogEl.style.display = isHtmlModule && !completeEmpty && !isBattleship && !isBlackjack && !isDoudizhu && !isUno && !isHighCard ? 'block' : 'none';
   if (battleshipReplayEl) battleshipReplayEl.style.display = isBattleship ? 'flex' : 'none';
   if (blackjackReplayEl) blackjackReplayEl.style.display = isBlackjack ? 'flex' : 'none';
   if (doudizhuReplayEl) doudizhuReplayEl.style.display = isDoudizhu ? 'flex' : 'none';
   if (unoReplayEl) unoReplayEl.style.display = isUno ? 'flex' : 'none';
+  if (highCardReplayEl) highCardReplayEl.style.display = isHighCard ? 'flex' : 'none';
   if (replayBox) {
     replayBox.classList.toggle('is-battleship-replay', isBattleship);
     replayBox.classList.toggle('is-blackjack-replay', isBlackjack);
     replayBox.classList.toggle('is-doudizhu-replay', isDoudizhu);
     replayBox.classList.toggle('is-uno-replay', isUno);
+    replayBox.classList.toggle('is-high-card-replay', isHighCard);
   }
 }
 
@@ -6850,7 +6855,8 @@ function replayActionText(type, mv) {
       + (mv[1] < 0 ? '，选择' + (colours[mv[3]] || '未知') + '色' : '')
       + (mv[5] === 1 ? '，最后一张获胜' : mv[2] === 0 ? '，轮转在场玩家手牌' : mv[2] === 7 ? mv[4] > 0 ? '，与 ' + mv[4] + ' 号玩家换手' : '，交换手牌' : '');
   }
-  if (type === 'HIGH_CARD') return mv[1] < 0 ? '退出本局' : '暗选 ' + mv[1] + (mv[3] === 1 ? ' ×2 = ' + mv[1] * 2 + '（王牌）' : '') + '（第 ' + mv[2] + ' 轮）';
+  if (type === 'HIGH_CARD') return mv[1] === -2 ? '暗选（第 ' + mv[2] + ' 轮）' : mv[1] < 0 ? '退出本局'
+    : '暗选 ' + mv[1] + (mv[3] === 1 ? ' ×2 = ' + mv[1] * 2 + '（王牌）' : '') + '（第 ' + mv[2] + ' 轮）';
   if (type === 'DICE_RACE') {
     const names = ['稳健', '冒险', '追击', '收分', '加掷', '护盾加掷'];
     const choice = names[mv[1]] || ('策略 ' + mv[1]);
@@ -7361,6 +7367,101 @@ function drawUnoRecordReplay() {
   }
 }
 
+function drawHighCardRecordReplay() {
+  const root = rmHighCardReplay;
+  const status = document.getElementById('rm-hc-status');
+  const playersEl = document.getElementById('rm-hc-players');
+  const cardsEl = document.getElementById('rm-hc-cards');
+  const roundLabel = document.getElementById('rm-hc-round-label');
+  const logEl = document.getElementById('rm-hc-log');
+  const setProgress = () => {
+    const slider = document.getElementById('rm-slider');
+    const stepText = document.getElementById('rm-step-text');
+    if (slider) slider.value = rmIndex;
+    if (stepText) stepText.textContent = rmIndex + '/' + rmMoves.length;
+  };
+  setProgress();
+  if (!root || !Array.isArray(root.rounds)) {
+    if (status) status.textContent = '该局缺少比大小揭晓快照，只能查看行动记录。';
+    if (playersEl) playersEl.innerHTML = '';
+    if (cardsEl) cardsEl.innerHTML = '';
+    if (roundLabel) roundLabel.textContent = '';
+    if (logEl) logEl.innerHTML = rmMoves.slice(0, rmIndex).map((mv, i) => '<div>' + (i + 1) + '. ' + escHtml(replayActionText('HIGH_CARD', mv)) + '</div>').join('');
+    return;
+  }
+  const rounds = root.rounds.filter(Boolean);
+  const count = Math.max(rmPlayerCount, Number(root.initialHandCounts?.length) || 0, ...rounds.flatMap(r => (r.players || []).map(p => Number(p?.side) || 0)));
+  const counts = Array.from({ length: count }, (_, i) => Math.max(0, Number(root.initialHandCounts?.[i]) || 10));
+  const scores = Array.from({ length: count }, () => 0);
+  const active = Array.from({ length: count }, () => true);
+  const submitted = Array.from({ length: count }, () => false);
+  let completed = 0, currentRound = 1, lastSide = 0;
+  const revealRound = () => {
+    const result = rounds[completed];
+    if (!result) return false;
+    (result.players || []).forEach(seat => {
+      const seatSide = Number(seat?.side);
+      if (seatSide >= 1 && seatSide <= count) {
+        scores[seatSide - 1] += Number(seat.points) || 0;
+        active[seatSide - 1] = seat.active !== false;
+      }
+    });
+    completed++;
+    submitted.fill(false);
+    currentRound++;
+    return true;
+  };
+  for (let i = 0; i < rmIndex; i++) {
+    const mv = rmMoves[i];
+    if (!Array.isArray(mv)) continue;
+    const side = Number(mv[0]) - 1;
+    if (side < 0 || side >= count) continue;
+    lastSide = side + 1;
+    if (Number(mv[1]) === -1) {
+      active[side] = false;
+      submitted[side] = false;
+      // The engine ends immediately when only one active player remains;
+      // an already submitted card in that unfinished round stays hidden.
+      if (active.filter(Boolean).length > 1 && active.every((on, index) => !on || submitted[index])) revealRound();
+      continue;
+    }
+    counts[side] = Math.max(0, counts[side] - 1);
+    submitted[side] = true;
+    currentRound = Math.max(currentRound, Number(mv[2]) || currentRound);
+    if (active.every((on, index) => !on || submitted[index])) {
+      revealRound();
+    }
+  }
+  const terminal = rmIndex === rmMoves.length;
+  const revealed = completed > 0 ? rounds[completed - 1] : null;
+  if (status) status.textContent = terminal
+    ? '终局 · 已揭晓 ' + completed + ' / ' + rounds.length + ' 轮'
+    : '第 ' + rmIndex + ' / ' + rmMoves.length + ' 个公开行动 · ' + (completed < rounds.length ? '第 ' + currentRound + ' 轮暗选中' : '等待揭晓');
+  if (roundLabel) roundLabel.textContent = revealed ? '第 ' + revealed.round + ' 轮 · ' + revealed.points + ' 分' : '尚未完成一轮';
+  if (cardsEl) cardsEl.innerHTML = revealed && Array.isArray(revealed.players)
+    ? revealed.players.map(seat => {
+        const side = Number(seat.side);
+        const card = Number(seat.card);
+        const value = Number(seat.effectiveCard);
+        const label = seat.active === false ? '已退出' : card >= 0 ? card + (seat.ace ? ' ×2 = ' + value : '') : '未揭晓';
+        return '<article class="rm-hc-card ' + (seat.points > 0 ? 'is-winner' : '') + '"><strong>' + escHtml(rmPlayerNames[side - 1] || ('玩家 ' + side)) + '</strong><span>' + escHtml(label) + '</span><small>' + (seat.points > 0 ? '+' + seat.points + ' 分' : '未得分') + '</small></article>';
+      }).join('')
+    : '<span class="rm-hc-empty">本轮所有暗选提交后才会揭晓牌面</span>';
+  if (playersEl) playersEl.innerHTML = Array.from({ length: count }, (_, index) => {
+    const result = terminal && rmPlayerResults[index] ? ({ WIN: '胜', LOSE: '负', DRAW: '和' }[rmPlayerResults[index]] || rmPlayerResults[index]) : '';
+    return '<article class="rm-hc-player ' + (index + 1 === lastSide ? 'is-current' : '') + '"><div class="rm-hc-player-head"><strong>'
+      + escHtml(rmPlayerNames[index] || ('玩家 ' + (index + 1))) + '</strong><span>第 ' + (index + 1) + ' 席</span></div>'
+      + '<div class="rm-hc-player-score">' + scores[index] + '<small> 分</small></div><div class="rm-hc-player-meta">'
+      + escHtml(active[index] ? (result || counts[index] + ' 张待用') : (result || '已退出')) + '</div></article>';
+  }).join('');
+  if (logEl) {
+    logEl.innerHTML = rmMoves.slice(0, rmIndex).map((mv, i) => '<div' + (i === rmIndex - 1 ? ' class="is-current"' : '') + '>'
+      + (i + 1) + '. ' + escHtml(rmPlayerNames[Number(mv?.[0]) - 1] || ('玩家 ' + Number(mv?.[0]))) + ' ' + escHtml(replayActionText('HIGH_CARD', mv)) + '</div>').join('')
+      || '<div>还没有可回放的行动</div>';
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+}
+
 /** 按 rmIndex 重建盘面 */
 function rmDraw() {
   const m = window.GameModules[rmGameType];
@@ -7396,6 +7497,10 @@ function rmDraw() {
       if (sliderUno) sliderUno.value = rmIndex;
       const stepTextUno = document.getElementById('rm-step-text');
       if (stepTextUno) stepTextUno.textContent = rmIndex + '/' + rmMoves.length;
+      return;
+    }
+    if (rmGameType === 'HIGH_CARD' && rmHighCardReplay) {
+      drawHighCardRecordReplay();
       return;
     }
     const logEl = document.getElementById('rm-rpg-log');

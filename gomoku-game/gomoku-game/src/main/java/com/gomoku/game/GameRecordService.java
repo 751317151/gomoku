@@ -197,6 +197,7 @@ public class GameRecordService {
         detail.setInitialBoard(copyBoard(record.getInitialBoard()));
         detail.setBlackjackReplay(copyBlackjackReplay(record.getBlackjackReplay()));
         detail.setUnoReplay(copyUnoReplay(record.getUnoReplay()));
+        detail.setHighCardReplay(copyHighCardReplay(record.getHighCardReplay()));
         int moveLimit = GameType.LIARS_DICE.name().equals(record.getGameType())
                 ? MAX_STORED_LIARS_DICE_MOVES : MAX_STORED_MOVES;
         if (record.getMoveHistory() != null && record.getMoveHistory().size() <= moveLimit) {
@@ -257,6 +258,27 @@ public class GameRecordService {
                 snapshot.getInitialHandCounts() == null ? null : new ArrayList<>(snapshot.getInitialHandCounts()),
                 snapshot.getInitialTopColor(), snapshot.getInitialTopValue(),
                 snapshot.getInitialActiveColor(), snapshot.getInitialDirection());
+    }
+
+    private static GameRecord.HighCardReplaySnapshot copyHighCardReplay(GameRecord.HighCardReplaySnapshot snapshot) {
+        if (snapshot == null) return null;
+        List<GameRecord.HighCardRound> rounds = new ArrayList<>();
+        if (snapshot.getRounds() != null) {
+            for (GameRecord.HighCardRound sourceRound : snapshot.getRounds()) {
+                if (sourceRound == null) { rounds.add(null); continue; }
+                List<GameRecord.HighCardSeat> seats = new ArrayList<>();
+                if (sourceRound.getPlayers() != null) {
+                    for (GameRecord.HighCardSeat source : sourceRound.getPlayers()) {
+                        if (source == null) { seats.add(null); continue; }
+                        seats.add(new GameRecord.HighCardSeat(source.getSide(), source.isActive(), source.getCard(),
+                                source.getEffectiveCard(), source.isAce(), source.getPoints()));
+                    }
+                }
+                rounds.add(new GameRecord.HighCardRound(sourceRound.getRound(), sourceRound.getPoints(), seats));
+            }
+        }
+        return new GameRecord.HighCardReplaySnapshot(
+                snapshot.getInitialHandCounts() == null ? null : new ArrayList<>(snapshot.getInitialHandCounts()), rounds);
     }
 
     private String newRecordId() {
@@ -831,6 +853,22 @@ public class GameRecordService {
         copy.setInitialBoard(copyBoard(source.getInitialBoard()));
         copy.setBlackjackReplay(copyBlackjackReplay(source.getBlackjackReplay()));
         copy.setUnoReplay(copyUnoReplay(source.getUnoReplay()));
+        copy.setHighCardReplay(copyHighCardReplay(source.getHighCardReplay()));
+        if ("HIGH_CARD".equals(source.getGameType()) && source.getMoveHistory() != null) {
+            List<int[]> redacted = new ArrayList<>();
+            for (int[] move : source.getMoveHistory()) {
+                if (move == null) { redacted.add(null); continue; }
+                int[] safe = move.clone();
+                // 暗选牌值和王牌标记属于整轮揭晓前的私密信息；公开复盘由
+                // highCardReplay 提供已经完成的轮次牌面。
+                if (safe.length >= 2 && safe[1] >= 0) {
+                    safe[1] = -2;
+                    if (safe.length >= 4) safe[3] = -1;
+                }
+                redacted.add(safe);
+            }
+            copy.setMoveHistory(redacted);
+        }
         for (GameRecord.Participant participant : copy.getParticipants()) {
             participant.setPlayerId(null);
             participant.setIdentityId(null);

@@ -35,12 +35,12 @@ function prepare(record, { ok = true, missingNodes = false } = {}) {
     setAttribute(name, value) { this.attributes[name] = String(value); },
     getAttribute(name) { return this.attributes[name] ?? null; },
     classList: { shown: false, add() { this.shown = true; }, remove() { this.shown = false; }, contains() { return this.shown; }, toggle(_name, value) { this.shown = Boolean(value); return this.shown; } } });
-  const nodes = Object.fromEntries(['rm-share', 'rm-title', 'rm-sub', 'rm-canvas', 'rm-rpg-log', 'rm-battleship-replay', 'rm-bs-status', 'rm-bs-fleets', 'rm-bs-grid-1', 'rm-bs-grid-2', 'rm-bs-player-1', 'rm-bs-player-2', 'rm-bs-log', 'rm-doudizhu-replay', 'rm-ddz-status', 'rm-ddz-players', 'rm-ddz-table-label', 'rm-ddz-table-cards', 'rm-ddz-log', 'rm-uno-replay', 'rm-uno-status', 'rm-uno-players', 'rm-uno-table', 'rm-uno-table-label', 'rm-uno-log', 'rm-play-btn', 'rm-slider', 'rm-step-text', 'replay-modal'].map(id => [id, node()]));
+  const nodes = Object.fromEntries(['rm-share', 'rm-title', 'rm-sub', 'rm-canvas', 'rm-rpg-log', 'rm-battleship-replay', 'rm-bs-status', 'rm-bs-fleets', 'rm-bs-grid-1', 'rm-bs-grid-2', 'rm-bs-player-1', 'rm-bs-player-2', 'rm-bs-log', 'rm-doudizhu-replay', 'rm-ddz-status', 'rm-ddz-players', 'rm-ddz-table-label', 'rm-ddz-table-cards', 'rm-ddz-log', 'rm-uno-replay', 'rm-uno-status', 'rm-uno-players', 'rm-uno-table', 'rm-uno-table-label', 'rm-uno-log', 'rm-high-card-replay', 'rm-hc-status', 'rm-hc-players', 'rm-hc-round-label', 'rm-hc-cards', 'rm-hc-log', 'rm-play-btn', 'rm-slider', 'rm-step-text', 'replay-modal'].map(id => [id, node()]));
   const replayBox = node();
   const controls = [node(), nodes['rm-play-btn'], node(), nodes['rm-slider']];
   Object.assign(context, {
     rmMoves: [], rmEffects: [], rmInitialBoard: null, rmTerminalInactiveSides: null, rmGameType: 'GOMOKU',
-    rmPlayerCount: 2, rmShareId: null, rmIndex: 0, rmTimer: null, rmPlaying: false, rmReplayEmpty: false, RM_SPEED: 350,
+    rmPlayerCount: 2, rmShareId: null, rmIndex: 0, rmTimer: null, rmPlaying: false, rmReplayEmpty: false, rmHighCardReplay: null, RM_SPEED: 350,
     document: { getElementById: id => missingNodes && id !== 'replay-modal' ? null : nodes[id], querySelectorAll: () => missingNodes ? [] : controls, querySelector: () => replayBox },
     fetch: async () => ({ ok, json: async () => record }), alert: text => alerts.push(text),
     gameTypeLabel: type => type, formatStamp: () => '2026-12-07',
@@ -156,6 +156,35 @@ await check('Nonempty HTML reports, initial frame and escaped deck summaries sti
   assert.match(state.nodes['rm-sub'].innerHTML, /&lt;玩家>/); assert.match(state.nodes['rm-sub'].innerHTML, /&lt;配比>/);
   assert.equal(state.nodes['rm-share'].style.display, 'none');
   context.rmSeek(0); assert.match(state.nodes['rm-rpg-log'].innerHTML, /还没有可回放的行动/);
+});
+await check('High Card archive reveals only completed rounds and keeps hidden choices redacted', async () => {
+  const rec = record('HIGH_CARD', [[1, -2, 1, -1], [2, -2, 1, -1]]);
+  rec.highCardReplay = { initialHandCounts: [10, 10], rounds: [{ round: 1, points: 1, players: [
+    { side: 1, active: true, card: 9, effectiveCard: 18, ace: true, points: 1 },
+    { side: 2, active: true, card: 4, effectiveCard: 4, ace: false, points: 0 }
+  ] }] };
+  const state = prepare(rec); await open();
+  assert.equal(state.nodes['rm-high-card-replay'].style.display, 'flex');
+  assert.match(state.nodes['rm-hc-cards'].innerHTML, /9 ×2 = 18/);
+  assert.doesNotMatch(state.nodes['rm-hc-log'].innerHTML, /暗选 9/);
+  context.rmSeek(1);
+  assert.match(state.nodes['rm-hc-cards'].innerHTML, /本轮所有暗选提交后才会揭晓/);
+  assert.match(state.nodes['rm-hc-log'].innerHTML, /暗选（第 1 轮）/);
+});
+await check('High Card final forfeit preserves the last reveal and hides the unfinished choice', async () => {
+  const rec = record('HIGH_CARD', [
+    [1, -2, 1, -1], [2, -2, 1, -1],
+    [1, -2, 2, -1], [2, -1, 2]
+  ]);
+  rec.highCardReplay = { initialHandCounts: [10, 10], rounds: [{ round: 1, points: 1, players: [
+    { side: 1, active: true, card: 9, effectiveCard: 9, ace: false, points: 1 },
+    { side: 2, active: true, card: 4, effectiveCard: 4, ace: false, points: 0 }
+  ] }] };
+  const state = prepare(rec); await open();
+  context.rmSeek(rec.moveHistory.length);
+  assert.match(state.nodes['rm-hc-status'].textContent, /终局 · 已揭晓 1 \/ 1 轮/);
+  assert.match(state.nodes['rm-hc-cards'].innerHTML, /9/);
+  assert.doesNotMatch(state.nodes['rm-hc-cards'].innerHTML, /8/);
 });
 await check('Card replay explains expanded cards and manual attack targets', async () => {
   const expanded = context.replayActionText('CARD', [1, 22, 3]);

@@ -120,6 +120,25 @@ public class HighCardEngine implements GameEngine {
     public int getMoveSeq() { return seq; }
     public int getStepTimeSeconds() { return 30; }
     public int getTotalTimeSeconds() { return 300; }
+
+    /**
+     * 公开存档复盘快照。只导出已经完成的整轮揭晓结果；当前轮的暗选
+     * 仍然只存在于原始引擎状态，不会被公开记录提前揭示。
+     */
+    public GameRecord.HighCardReplaySnapshot getHighCardReplaySnapshot() {
+        List<Integer> initial = new ArrayList<>();
+        for (int side = 1; side <= count; side++) initial.add(10);
+        List<GameRecord.HighCardRound> rounds = new ArrayList<>();
+        for (RoundResult result : roundResults) {
+            List<GameRecord.HighCardSeat> seats = new ArrayList<>();
+            for (int side = 1; side <= count; side++) {
+                seats.add(new GameRecord.HighCardSeat(side, result.active[side], result.cards[side],
+                        result.effective[side], result.aces[side], result.awarded[side]));
+            }
+            rounds.add(new GameRecord.HighCardRound(result.round, result.points, seats));
+        }
+        return new GameRecord.HighCardReplaySnapshot(initial, rounds);
+    }
     public Object getViewState(int viewerSide) {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("kind", "HIGH_CARD"); view.put("turn", turn); view.put("round", round); view.put("roundPoints", round == 5 ? 2 : 1);
