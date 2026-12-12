@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="棋战大厅">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=179">
+<link rel="stylesheet" href="style.css?v=180">
 </head>
 <body>
 
@@ -470,6 +470,15 @@
       <canvas id="rm-canvas"></canvas>
       <!-- 非棋盘玩法（回合制对战）的复盘：没有盘面，用文字战报回放 -->
       <div class="rm-rpg-log" id="rm-rpg-log" style="display:none"></div>
+      <section class="rm-blackjack-replay" id="rm-blackjack-replay" style="display:none" aria-label="21 点复盘">
+        <div class="rm-bj-status" id="rm-bj-status" role="status" aria-live="polite"></div>
+        <section class="rm-bj-dealer" aria-label="庄家牌面">
+          <div class="rm-bj-section-head"><h3>庄家</h3><span id="rm-bj-dealer-total"></span></div>
+          <div class="bj-hand" id="rm-bj-dealer-cards"></div>
+        </section>
+        <div class="bj-players rm-bj-players" id="rm-bj-players" aria-label="玩家牌面"></div>
+        <div class="rm-rpg-log rm-bj-log" id="rm-bj-log" aria-label="21 点行动记录"></div>
+      </section>
       <section class="rm-battleship-replay" id="rm-battleship-replay" style="display:none" aria-label="海战复盘">
         <div class="rm-bs-status" id="rm-bs-status" role="status" aria-live="polite"></div>
         <div class="rm-bs-fleets" id="rm-bs-fleets" aria-label="舰队战况"></div>
@@ -1064,16 +1073,16 @@
 
 </main>
 
-  <script src="js/games.js?v=179"></script>
-  <script src="js/hidden-info-games.js?v=179"></script>
-  <script src="js/protocol-codec.js?v=179"></script>
-  <script src="js/lobby-games.js?v=179"></script>
-  <script src="js/lobby-leaderboard.js?v=179"></script>
-  <script src="js/lobby-history.js?v=179"></script>
-  <script src="js/room-waiting.js?v=179"></script>
-  <script src="js/high-card.js?v=179"></script>
-  <script src="js/blackjack.js?v=179"></script>
-  <script src="js/account.js?v=179"></script>
-  <script src="app.js?v=179"></script>
+  <script src="js/games.js?v=180"></script>
+  <script src="js/hidden-info-games.js?v=180"></script>
+  <script src="js/protocol-codec.js?v=180"></script>
+  <script src="js/lobby-games.js?v=180"></script>
+  <script src="js/lobby-leaderboard.js?v=180"></script>
+  <script src="js/lobby-history.js?v=180"></script>
+  <script src="js/room-waiting.js?v=180"></script>
+  <script src="js/high-card.js?v=180"></script>
+  <script src="js/blackjack.js?v=180"></script>
+  <script src="js/account.js?v=180"></script>
+  <script src="app.js?v=180"></script>
 </body>
 </html>

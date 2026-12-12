@@ -107,6 +107,30 @@ class BlackjackRoomTest {
         }
     }
 
+    @Test void blackjackReplaySnapshotSurvivesArchiveReload() {
+        String id;
+        GameRecord.BlackjackReplaySnapshot expected;
+        try (Table t = new Table(2, 2, 3, 10, 8, 10, 7, 9)) {
+            assertTrue(t.room.handleEndTurn(t.players.get(0)));
+            assertTrue(t.room.handleEndTurn(t.players.get(1)));
+            GameRecord record = t.record();
+            id = record.getId();
+            expected = record.getBlackjackReplay();
+            assertNotNull(expected);
+        }
+        GameRecordService restored = new GameRecordService(directory);
+        try {
+            restored.init();
+            GameRecord.BlackjackReplaySnapshot actual = restored.getRecord(id).getBlackjackReplay();
+            assertNotNull(actual);
+            assertEquals(expected.getPlayerHands(), actual.getPlayerHands());
+            assertEquals(expected.getDealerInitial(), actual.getDealerInitial());
+            assertEquals(expected.getDealerFinal(), actual.getDealerFinal());
+        } finally {
+            restored.shutdown();
+        }
+    }
+
     @Test void eightNaturalSeatsFinishAndArchiveEverySeatWithoutWaitingForAction() {
         int[] ranks = new int[18];
         for (int i = 0; i < 16; i++) ranks[i] = i % 2 == 0 ? 1 : 10;
@@ -117,6 +141,12 @@ class BlackjackRoomTest {
             assertEquals(0, t.record().getMoveCount());
             assertEquals(8, t.record().getParticipants().size());
             assertTrue(t.record().getParticipants().stream().allMatch(p -> p.getResult().equals("WIN")));
+            GameRecord.BlackjackReplaySnapshot snapshot = t.record().getBlackjackReplay();
+            assertNotNull(snapshot);
+            assertEquals(8, snapshot.getPlayerHands().size());
+            assertTrue(snapshot.getPlayerHands().stream().allMatch(hand -> hand != null && hand.size() == 2));
+            assertEquals(2, snapshot.getDealerInitial().size());
+            assertEquals(snapshot.getDealerInitial(), snapshot.getDealerFinal(), "零行动局不应伪造玩家行动");
             for (Player p : t.players) assertEquals(1, p.getWins());
         }
     }

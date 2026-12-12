@@ -456,6 +456,10 @@ try {
 
 ## 多人 21 点边界与 UI v128
 
+### 21 点公开存档牌桌复盘 v180
+
+从仓库根目录执行 `scripts/verify-project.ps1 -SkipDocker -InProcessTests`，在 `gomoku-game/gomoku-game` 执行 `mvn -q -DskipTests package` 和 `node docs/smoke/smoke-ui-blackjack.mjs`。复盘专项验证公开 API 与磁盘的独立牌面快照相等，终局帧揭晓庄家牌、回退隐藏庄家暗牌、零行动天然黑杰克仍可显示完整终局，以及四席/八席记录、重连和窄屏布局。2026-12-12 最终结果为125类/1,157项Java全绿，隔离打包服务浏览器专项34/34，无浏览器或控制台错误；证据见 `target/ui-blackjack-<run-id>/` 和根目录 `PROGRESS.md` v180。
+
 从仓库根目录依次执行全量门禁、最终打包、真实浏览器与关联回归；最后比对最终 JAR、磁盘对局与报告。PowerShell：
 
     $ErrorActionPreference = 'Stop'

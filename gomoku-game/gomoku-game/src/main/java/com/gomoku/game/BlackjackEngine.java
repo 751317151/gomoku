@@ -31,7 +31,10 @@ public class BlackjackEngine implements GameEngine {
     private List<Integer> injectedDeck;
     @SuppressWarnings("unchecked")
     private final List<Integer>[] hands = new List[MAX_PLAYERS + 1];
+    @SuppressWarnings("unchecked")
+    private final List<Integer>[] initialHands = new List[MAX_PLAYERS + 1];
     private final List<Integer> dealer = new ArrayList<>();
+    private final List<Integer> dealerInitial = new ArrayList<>();
     private final boolean[] stood = new boolean[MAX_PLAYERS + 1];
     private final boolean[] busted = new boolean[MAX_PLAYERS + 1];
     private final boolean[] natural = new boolean[MAX_PLAYERS + 1];
@@ -81,12 +84,14 @@ public class BlackjackEngine implements GameEngine {
 
     private void resetFromCurrentDeck() {
         dealer.clear();
+        dealerInitial.clear();
         history.clear();
         lastEffects.clear();
         log.clear();
         playerCount = Math.max(2, Math.min(MAX_PLAYERS, playerCount));
         for (int i = 1; i <= MAX_PLAYERS; i++) {
             hands[i] = new ArrayList<>();
+            initialHands[i] = new ArrayList<>();
             stood[i] = false;
             busted[i] = false;
             natural[i] = false;
@@ -95,10 +100,12 @@ public class BlackjackEngine implements GameEngine {
         for (int side = 1; side <= playerCount; side++) {
             hands[side].add(drawCard());
             hands[side].add(drawCard());
+            initialHands[side].addAll(hands[side]);
             if (total(hands[side]) == 21) { natural[side] = true; stood[side] = true; }
         }
         dealer.add(drawCard());
         dealer.add(drawCard());
+        dealerInitial.addAll(dealer);
         currentTurn = firstPlaying();
         over = false;
         moveSeq = 0;
@@ -300,6 +307,19 @@ public class BlackjackEngine implements GameEngine {
 
     /** 只暴露庄家的明牌点数；未终局时 AI 和玩家都不能看到暗牌。 */
     public int getDealerVisibleTotal() { return dealer.isEmpty() ? 0 : total(Collections.singletonList(dealer.get(0))); }
+
+    /**
+     * 生成公开存档所需的 21 点复盘快照。快照不改变行动历史：
+     * 发牌和庄家自动补牌仍然不计入 moveHistory/moveCount。
+     */
+    public GameRecord.BlackjackReplaySnapshot getBlackjackReplaySnapshot() {
+        List<List<Integer>> players = new ArrayList<>();
+        for (int side = 1; side <= playerCount; side++) {
+            players.add(new ArrayList<>(initialHands[side]));
+        }
+        return new GameRecord.BlackjackReplaySnapshot(
+                players, new ArrayList<>(dealerInitial), new ArrayList<>(dealer));
+    }
 
     @Override
     public Object getViewState(int viewerSide) {

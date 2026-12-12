@@ -2147,6 +2147,24 @@
   }
   .rm-rpg-log div:last-child { color: var(--text); }
 
+  .rm-blackjack-replay { width: min(760px, 100%); display: flex; flex-direction: column; gap: 12px; }
+  .rm-bj-status { padding: 9px 12px; border: 1px solid #49636b; border-radius: 7px; background: #102a35; color: #f2d28b; font-size: .8rem; }
+  .rm-bj-dealer, .rm-bj-player { padding: 11px; border: 1px solid #3c554a; border-radius: 9px; background: #11241e; color: #eee6d6; }
+  .rm-bj-section-head, .rm-bj-player-head { display:flex; justify-content:space-between; align-items:baseline; gap:8px; flex-wrap:wrap; }
+  .rm-bj-section-head h3 { margin:0 0 8px; color:#ecd499; font:700 .95rem Georgia,serif; }
+  .rm-bj-section-head span, .rm-bj-player-meta { color:#bfcbbf; font-size:.75rem; }
+  .rm-bj-players { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+  .rm-bj-player-head strong { color:#e9e0c7; font-size:.82rem; }
+  .rm-bj-player-points { margin:7px 0 8px; color:#ecd499; font:700 1.35rem Georgia,serif; }
+  .rm-bj-player-status { display:block; margin-top:8px; color:#c0cbbf; font-size:.74rem; }
+  .rm-bj-log { width:auto; max-height:180px; }
+  .replay-modal-box.is-blackjack-replay { max-width: 860px; }
+  .replay-modal-box.is-blackjack-replay .replay-modal-ctrl { position: sticky; bottom: -16px; z-index: 2; padding: 9px 0 2px; border-top: 1px solid var(--border); background: var(--surface); }
+  @media (max-width: 480px) {
+    .rm-bj-card.bj-card { width:36px; height:52px; font-size:1rem; }
+    .rm-bj-players { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
   .rm-battleship-replay { width: min(980px, 100%); display: flex; flex-direction: column; gap: 12px; }
   .rm-bs-status { padding: 9px 12px; border: 1px solid #49636b; border-radius: 7px; background: #102a35; color: #f2d28b; font-size: .8rem; }
   .rm-bs-fleets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }

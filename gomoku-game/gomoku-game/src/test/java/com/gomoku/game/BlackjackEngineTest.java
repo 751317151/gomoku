@@ -35,6 +35,27 @@ class BlackjackEngineTest {
     }
 
     @Test
+    void replaySnapshotSeparatesInitialDealFromPlayerActionsAndDealerDraws() {
+        BlackjackEngine engine = fixed(2, 2, 3, 4, 5, 10, 6, 7, 8);
+        GameRecord.BlackjackReplaySnapshot start = engine.getBlackjackReplaySnapshot();
+        assertEquals(List.of(List.of(card(0, 2), card(0, 3)), List.of(card(0, 4), card(0, 5))),
+                start.getPlayerHands());
+        assertEquals(List.of(card(0, 10), card(0, 6)), start.getDealerInitial());
+        assertEquals(start.getDealerInitial(), start.getDealerFinal(), "未结束时快照不应伪造庄家补牌");
+
+        assertTrue(engine.applyMove(MoveCommand.action(BlackjackEngine.ACTION_HIT), 1));
+        assertTrue(engine.endTurn(1));
+        assertTrue(engine.endTurn(2));
+        assertTrue(engine.isOver());
+        GameRecord.BlackjackReplaySnapshot terminal = engine.getBlackjackReplaySnapshot();
+        assertEquals(start.getPlayerHands(), terminal.getPlayerHands(), "玩家起手牌应保持独立于要牌历史");
+        assertEquals(start.getDealerInitial(), terminal.getDealerInitial());
+        assertEquals(List.of(card(0, 10), card(0, 6), card(0, 8)), terminal.getDealerFinal());
+        assertEquals(3, engine.getMoveCount(), "发牌和庄家补牌不能进入玩家行动棋谱");
+        assertEquals(3, engine.getViewState(0) instanceof Map ? ((List<?>) ((Map<?, ?>) engine.getViewState(0)).get("dealer")).size() : 0);
+    }
+
+    @Test
     void hittingCanBustAndStandsAdvanceTheTurn() {
         BlackjackEngine engine = new BlackjackEngine(new Random(5));
         engine.configurePlayers(2);

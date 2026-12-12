@@ -53,6 +53,34 @@ public class GameRecord {
      * 没有它，复盘只能从模块默认空盘重建，暗棋会丢失全部底牌位置。
      */
     private int[][] initialBoard;
+    /**
+     * 21 点公开复盘快照。玩家行动历史只记录要牌/停牌/离场，
+     * 因此需要单独保存开局手牌和庄家最终牌面才能在时间轴上重建牌桌。
+     */
+    private BlackjackReplaySnapshot blackjackReplay;
+
+    public static class BlackjackReplaySnapshot {
+        private List<List<Integer>> playerHands;
+        private List<Integer> dealerInitial;
+        private List<Integer> dealerFinal;
+
+        public BlackjackReplaySnapshot() {}
+
+        public BlackjackReplaySnapshot(List<List<Integer>> playerHands,
+                                       List<Integer> dealerInitial,
+                                       List<Integer> dealerFinal) {
+            this.playerHands = playerHands;
+            this.dealerInitial = dealerInitial;
+            this.dealerFinal = dealerFinal;
+        }
+
+        public List<List<Integer>> getPlayerHands() { return playerHands; }
+        public void setPlayerHands(List<List<Integer>> playerHands) { this.playerHands = playerHands; }
+        public List<Integer> getDealerInitial() { return dealerInitial; }
+        public void setDealerInitial(List<Integer> dealerInitial) { this.dealerInitial = dealerInitial; }
+        public List<Integer> getDealerFinal() { return dealerFinal; }
+        public void setDealerFinal(List<Integer> dealerFinal) { this.dealerFinal = dealerFinal; }
+    }
 
     /**
      * 一方的对局结果与 ELO 变化
@@ -182,4 +210,7 @@ public class GameRecord {
 
     public int[][] getInitialBoard() { return initialBoard; }
     public void setInitialBoard(int[][] initialBoard) { this.initialBoard = initialBoard; }
+
+    public BlackjackReplaySnapshot getBlackjackReplay() { return blackjackReplay; }
+    public void setBlackjackReplay(BlackjackReplaySnapshot blackjackReplay) { this.blackjackReplay = blackjackReplay; }
 }

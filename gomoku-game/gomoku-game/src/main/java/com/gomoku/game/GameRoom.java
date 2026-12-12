@@ -1340,6 +1340,9 @@ public class GameRoom {
             // 棋谱（存档服务会自行截断超长棋谱）
             record.setMoveHistory(new ArrayList<>(engine.getMoveHistory()));
             record.setInitialBoard(initialBoardSnapshot == null ? null : copyBoard(initialBoardSnapshot));
+            if (engine instanceof BlackjackEngine) {
+                record.setBlackjackReplay(((BlackjackEngine) engine).getBlackjackReplaySnapshot());
+            }
             List<List<int[]>> effects = new ArrayList<>(moveEffectsHistory.size());
             for (List<int[]> e : moveEffectsHistory) {
                 effects.add(new ArrayList<>(e));

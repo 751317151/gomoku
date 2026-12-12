@@ -60,10 +60,18 @@ await withGameBrowser('ui-blackjack', async ({ browser, ws, guest, api, out, che
     check('自然对局进入历史记录 ' + room, !!summary);
     const detail = await api('/api/games/' + encodeURIComponent(summary.id));
     check('每席记录与权威胜平负一致且不计排位', !detail.ranked && detail.participants.every(p => p.result === ({ '-1': 'LOSE', 0: 'DRAW', 1: 'WIN' })[finalView.players.find(v => v.side === p.side).result] && p.eloChange === 0));
+    check('公开存档保存21点独立复盘快照', detail.blackjackReplay?.playerHands?.length === detail.participants.length
+      && detail.blackjackReplay.playerHands.every(hand => Array.isArray(hand) && hand.length === 2)
+      && detail.blackjackReplay.dealerInitial?.length === 2
+      && detail.blackjackReplay.dealerFinal?.length >= 2);
     const file = join(out, 'data/games', detail.id + '.json');
     await until(() => existsSync(file), '实际对局文件写入');
     const disk = JSON.parse(readFileSync(file, 'utf8'));
-    check('磁盘保存同一棋谱、效果与每席结果', JSON.stringify(disk.moveHistory) === JSON.stringify(detail.moveHistory) && JSON.stringify(disk.participants) === JSON.stringify(detail.participants) && disk.moveEffects.length === detail.moveHistory.length);
+    const publicParticipants = rows => (rows || []).map(({ playerId, identityId, ...publicFields }) => publicFields);
+    check('磁盘保存同一棋谱、效果与每席结果', JSON.stringify(disk.moveHistory) === JSON.stringify(detail.moveHistory)
+      && JSON.stringify(publicParticipants(disk.participants)) === JSON.stringify(publicParticipants(detail.participants))
+      && JSON.stringify(disk.blackjackReplay) === JSON.stringify(detail.blackjackReplay)
+      && disk.moveEffects.length === detail.moveHistory.length);
     return detail;
   }
   try {
@@ -112,7 +120,15 @@ await withGameBrowser('ui-blackjack', async ({ browser, ws, guest, api, out, che
     check('本人结算面板使用每席结果', outcome.actual === outcome.expected, outcome);
     const four = await record(room, final);
     writeFileSync(join(out, 'natural-four.json'), JSON.stringify({ room, four, final }, null, 2));
-    await a.click('#gameover-overlay .btn-review'); await a.shot('final-four');
+    await a.eval('dismissOverlay();openRecordReplay(' + JSON.stringify(four.id) + ',"BLACKJACK");true');
+    await until(() => a.eval('document.getElementById("replay-modal").classList.contains("show")&&rmMoves.length===' + four.moveHistory.length), '21点独立存档复盘打开');
+    await a.shot('final-four');
+    check('21点终局复盘显示完整庄家牌', await a.eval('document.getElementById("rm-blackjack-replay").style.display!=="none"&&document.querySelectorAll("#rm-bj-dealer-cards .bj-card:not(.hidden)").length===' + four.blackjackReplay.dealerFinal.length));
+    await a.eval('rmSeek(0);true');
+    check('21点复盘回退隐藏庄家暗牌并保留起手牌', await a.eval('document.querySelectorAll("#rm-bj-dealer-cards .bj-card.hidden").length===1&&[...document.querySelectorAll("#rm-bj-players .rm-bj-player")].every((p)=>p.querySelectorAll(".bj-card").length===2)'));
+    check('零行动天然黑杰克终局帧直接揭牌且保留双方起手', await a.eval('(()=>{const saved={moves:rmMoves,index:rmIndex,count:rmPlayerCount,names:rmPlayerNames,results:rmPlayerResults,snapshot:rmBlackjackReplay};rmMoves=[];rmIndex=0;rmPlayerCount=2;rmPlayerNames=["天然甲","天然乙"];rmPlayerResults=["DRAW","DRAW"];rmBlackjackReplay={playerHands:[[0,9],[13,22]],dealerInitial:[26,35],dealerFinal:[26,35]};drawBlackjackRecordReplay();const ok=document.getElementById("rm-bj-status").textContent.includes("终局")&&document.querySelectorAll("#rm-bj-dealer-cards .bj-card:not(.hidden)").length===2&&[...document.querySelectorAll("#rm-bj-players .rm-bj-player")].every(p=>p.querySelectorAll(".bj-card").length===2);rmMoves=saved.moves;rmIndex=saved.index;rmPlayerCount=saved.count;rmPlayerNames=saved.names;rmPlayerResults=saved.results;rmBlackjackReplay=saved.snapshot;drawBlackjackRecordReplay();return ok})()'));
+    await a.eval('rmSeek(rmMoves.length);true');
+    await a.eval('closeRecordReplay();true');
     await leave(watcher); await leave(a);
 
     // Second real table exercises reconnect with an unacknowledged action and a stood seat leaving.

@@ -195,6 +195,7 @@ public class GameRecordService {
         // 内存会随对局数线性增长（5000 条 × 数十 KB 就是数百 MB）。
         GameRecord detail = stripMoves(record);
         detail.setInitialBoard(copyBoard(record.getInitialBoard()));
+        detail.setBlackjackReplay(copyBlackjackReplay(record.getBlackjackReplay()));
         int moveLimit = GameType.LIARS_DICE.name().equals(record.getGameType())
                 ? MAX_STORED_LIARS_DICE_MOVES : MAX_STORED_MOVES;
         if (record.getMoveHistory() != null && record.getMoveHistory().size() <= moveLimit) {
@@ -233,6 +234,20 @@ public class GameRecordService {
             copy[r] = board[r] == null ? null : board[r].clone();
         }
         return copy;
+    }
+
+    private static GameRecord.BlackjackReplaySnapshot copyBlackjackReplay(GameRecord.BlackjackReplaySnapshot snapshot) {
+        if (snapshot == null) return null;
+        List<List<Integer>> players = new ArrayList<>();
+        if (snapshot.getPlayerHands() != null) {
+            for (List<Integer> hand : snapshot.getPlayerHands()) {
+                players.add(hand == null ? null : new ArrayList<>(hand));
+            }
+        }
+        return new GameRecord.BlackjackReplaySnapshot(
+                players,
+                snapshot.getDealerInitial() == null ? null : new ArrayList<>(snapshot.getDealerInitial()),
+                snapshot.getDealerFinal() == null ? null : new ArrayList<>(snapshot.getDealerFinal()));
     }
 
     private String newRecordId() {
@@ -805,6 +820,7 @@ public class GameRecordService {
             copy.setMoveEffects(effects);
         }
         copy.setInitialBoard(copyBoard(source.getInitialBoard()));
+        copy.setBlackjackReplay(copyBlackjackReplay(source.getBlackjackReplay()));
         for (GameRecord.Participant participant : copy.getParticipants()) {
             participant.setPlayerId(null);
             participant.setIdentityId(null);

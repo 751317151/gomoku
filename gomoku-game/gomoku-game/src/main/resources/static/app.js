@@ -5021,6 +5021,8 @@ let rmMoves = [];         // 复盘棋谱
 let rmEffects = [];       // 与棋谱对齐的每手效果
 let rmInitialBoard = null; // 随机开局玩法（暗棋）的开局盘面
 let rmTerminalInactiveSides = null; // 新版记录中的公开终局离场席位；旧记录为空
+let rmBlackjackReplay = null;
+let rmPlayerResults = [];
 let rmGameType = 'GOMOKU';
 let rmPlayerCount = 2;
 let rmPlayerNames = [];
@@ -6670,9 +6672,12 @@ function openRecordReplay(id, gameType) {
       rmMoves = storedHistory;
       rmEffects = rec.moveEffects || [];
       rmInitialBoard = Array.isArray(rec.initialBoard) ? rec.initialBoard : null;
+      rmBlackjackReplay = rec.blackjackReplay || null;
+      rmPlayerResults = Array.isArray(rec.participants) ? rec.participants.map(p => p?.result || '') : [];
       rmGameType = rec.gameType || gameType || 'GOMOKU';
       rmPlayerCount = rec.participants?.length || 2;
-      rmPlayerNames = [1, 2].map(side => {
+      rmPlayerNames = Array.from({ length: rmPlayerCount }, (_, index) => {
+        const side = index + 1;
         const participants = rec.participants || [];
         const player = participants.find(item => Number(item?.stone) === side) || participants[side - 1];
         return String(player?.name || '');
@@ -6715,7 +6720,8 @@ function openRecordReplay(id, gameType) {
       const cvs = document.getElementById('rm-canvas');
       const isHtmlModule = !!(mc && mc.html);
       const isBattleship = rmGameType === 'BATTLESHIP';
-      configureRecordReplayPresentation(isHtmlModule, isBattleship, completeEmpty);
+      const isBlackjack = rmGameType === 'BLACKJACK';
+      configureRecordReplayPresentation(isHtmlModule, isBattleship, isBlackjack, completeEmpty);
       if (mc && cvs && !isHtmlModule) {
         const w = mc.canvasWidth ? mc.canvasWidth() : (mc.canvasSize ? mc.canvasSize() : 0);
         const h = mc.canvasHeight ? mc.canvasHeight() : (mc.canvasSize ? mc.canvasSize() : 0);
@@ -6745,15 +6751,20 @@ function openRecordReplay(id, gameType) {
     .catch(() => alert('对局记录加载失败'));
 }
 
-function configureRecordReplayPresentation(isHtmlModule, isBattleship, completeEmpty) {
+function configureRecordReplayPresentation(isHtmlModule, isBattleship, isBlackjack, completeEmpty) {
   const cvs = document.getElementById('rm-canvas');
   const rpgLogEl = document.getElementById('rm-rpg-log');
   const battleshipReplayEl = document.getElementById('rm-battleship-replay');
+  const blackjackReplayEl = document.getElementById('rm-blackjack-replay');
   const replayBox = document.querySelector?.('.replay-modal-box');
   if (cvs) cvs.style.display = isHtmlModule ? 'none' : '';
-  if (rpgLogEl) rpgLogEl.style.display = isHtmlModule && !completeEmpty && !isBattleship ? 'block' : 'none';
+  if (rpgLogEl) rpgLogEl.style.display = isHtmlModule && !completeEmpty && !isBattleship && !isBlackjack ? 'block' : 'none';
   if (battleshipReplayEl) battleshipReplayEl.style.display = isBattleship ? 'flex' : 'none';
-  if (replayBox) replayBox.classList.toggle('is-battleship-replay', isBattleship);
+  if (blackjackReplayEl) blackjackReplayEl.style.display = isBlackjack ? 'flex' : 'none';
+  if (replayBox) {
+    replayBox.classList.toggle('is-battleship-replay', isBattleship);
+    replayBox.classList.toggle('is-blackjack-replay', isBlackjack);
+  }
 }
 
 function stopRecordReplayPlayback() {
@@ -6952,6 +6963,104 @@ function replayActionText(type, mv) {
   return '';
 }
 
+function drawBlackjackRecordReplay() {
+  const root = rmBlackjackReplay;
+  const status = document.getElementById('rm-bj-status');
+  const dealerCardsEl = document.getElementById('rm-bj-dealer-cards');
+  const dealerTotalEl = document.getElementById('rm-bj-dealer-total');
+  const playersEl = document.getElementById('rm-bj-players');
+  const logEl = document.getElementById('rm-bj-log');
+  const slider = document.getElementById('rm-slider');
+  const stepText = document.getElementById('rm-step-text');
+  if (slider) slider.value = rmIndex;
+  if (stepText) stepText.textContent = rmIndex + '/' + rmMoves.length;
+  if (!root || !Array.isArray(root.playerHands)) {
+    if (status) status.textContent = '该局缺少 21 点牌面快照，只能查看行动记录。';
+    if (dealerCardsEl) dealerCardsEl.innerHTML = '';
+    if (dealerTotalEl) dealerTotalEl.textContent = '';
+    if (playersEl) playersEl.innerHTML = '';
+    if (logEl) logEl.innerHTML = rmMoves.map((mv, i) => '<div>' + (i + 1) + '. ' + escHtml(replayActionText('BLACKJACK', mv)) + '</div>').join('');
+    return;
+  }
+  const ranks = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+  const suits = ['♠', '♥', '♦', '♣'];
+  const cardInfo = card => {
+    const n = Number(card);
+    const rank = ((n % 13) + 13) % 13 + 1;
+    const suit = Math.max(0, Math.min(3, Math.floor(n / 13)));
+    return { rank, suit, label: ranks[rank - 1] || '?', suitLabel: suits[suit] || '' };
+  };
+  const score = cards => {
+    let total = 0, aces = 0;
+    (cards || []).forEach(card => {
+      const rank = cardInfo(card).rank;
+      if (rank === 1) { aces++; total += 11; }
+      else total += Math.min(rank, 10);
+    });
+    while (total > 21 && aces > 0) { total -= 10; aces--; }
+    let low = 0;
+    (cards || []).forEach(card => { const rank = cardInfo(card).rank; low += Math.min(rank, 10); });
+    return { total, soft: aces > 0 && low + 10 <= 21 };
+  };
+  const cardMarkup = (card, hidden) => {
+    if (hidden) return '<div class="bj-card rm-bj-card hidden" aria-label="庄家暗牌">?</div>';
+    const c = cardInfo(card);
+    return '<div class="bj-card rm-bj-card ' + ((c.suit === 1 || c.suit === 2) ? 'red' : '')
+      + '" aria-label="' + escHtml(c.suitLabel + c.label) + '"><span>' + escHtml(c.label)
+      + '</span><small>' + escHtml(c.suitLabel) + '</small></div>';
+  };
+  const hands = root.playerHands.map(hand => Array.isArray(hand) ? hand.map(Number) : []);
+  while (hands.length < rmPlayerCount) hands.push([]);
+  const states = hands.map(hand => ({ stood: score(hand).total === 21 && hand.length === 2, busted: false, left: false }));
+  for (let i = 0; i < rmIndex; i++) {
+    const mv = rmMoves[i];
+    if (!Array.isArray(mv)) continue;
+    const side = Number(mv[0]) - 1;
+    if (side < 0 || side >= hands.length) continue;
+    if (Number(mv[1]) === 0) {
+      const rank = Number(mv[2]), suit = Number(mv[3]);
+      if (rank >= 1 && rank <= 13 && suit >= 0 && suit <= 3) hands[side].push(suit * 13 + rank - 1);
+      const total = score(hands[side]).total;
+      if (total > 21) { states[side].busted = true; states[side].stood = true; }
+      else if (total === 21) states[side].stood = true;
+    } else if (Number(mv[1]) === 1) states[side].stood = true;
+    else if (Number(mv[1]) < 0) { states[side].left = true; states[side].stood = true; }
+  }
+  const terminal = rmIndex === rmMoves.length;
+  const dealerInitial = Array.isArray(root.dealerInitial) ? root.dealerInitial.map(Number) : [];
+  const dealerFinal = Array.isArray(root.dealerFinal) ? root.dealerFinal.map(Number) : dealerInitial;
+  const dealerCards = terminal ? dealerFinal : dealerInitial;
+  if (status) status.textContent = terminal
+    ? '终局 · 庄家已揭牌 · 共 ' + rmMoves.length + ' 个玩家行动'
+    : '第 ' + rmIndex + ' / ' + rmMoves.length + ' 个玩家行动 · 庄家暗牌与补牌尚未揭晓';
+  if (dealerCardsEl) dealerCardsEl.innerHTML = dealerCards.map((card, i) => cardMarkup(card, !terminal && i === 1)).join('');
+  if (dealerTotalEl) dealerTotalEl.textContent = terminal
+    ? score(dealerCards).total + ' 点' + (score(dealerCards).soft ? ' · 软点' : '')
+    : (dealerInitial.length ? '明牌 ' + score([dealerInitial[0]]).total + ' 点 · 暗牌' : '牌面待载入');
+  if (playersEl) playersEl.innerHTML = hands.slice(0, rmPlayerCount).map((hand, side) => {
+    const s = score(hand), state = states[side] || {};
+    const natural = hand.length === 2 && s.total === 21;
+    const name = rmPlayerNames[side] || ('玩家 ' + (side + 1));
+    let label = state.left ? '已离场 · 判负' : state.busted ? '爆牌' : natural ? '黑杰克 · 自动停牌'
+      : state.stood ? '已停牌' : '等待行动';
+    if (terminal && rmPlayerResults[side]) label += ' · ' + ({ WIN: '胜', LOSE: '负', DRAW: '和' }[rmPlayerResults[side]] || rmPlayerResults[side]);
+    return '<article class="rm-bj-player ' + (state.busted ? 'is-busted' : '') + '"><div class="rm-bj-player-head"><strong>'
+      + escHtml(name) + '</strong><span class="rm-bj-player-meta">第 ' + (side + 1) + ' 席</span></div>'
+      + '<div class="rm-bj-player-points">' + s.total + ' 点' + (s.soft ? ' <small>软</small>' : '') + '</div>'
+      + '<div class="bj-hand">' + hand.map(card => cardMarkup(card, false)).join('') + '</div>'
+      + '<span class="rm-bj-player-status">' + escHtml(label) + '</span></article>';
+  }).join('');
+  if (logEl) {
+    logEl.innerHTML = rmMoves.slice(0, rmIndex).map((mv, i) => {
+      const side = Number(mv?.[0]);
+      const name = rmPlayerNames[side - 1] || ('玩家 ' + side);
+      return '<div' + (i === rmIndex - 1 ? ' class="is-current"' : '') + '>' + (i + 1) + '. '
+        + escHtml(name) + ' ' + escHtml(replayActionText('BLACKJACK', mv)) + '</div>';
+    }).join('') || '<div>还没有可回放的行动</div>';
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+}
+
 function drawBattleshipRecordReplay() {
   const names = [null, rmPlayerNames[0] || '玩家一', rmPlayerNames[1] || '玩家二'];
   const makeGrid = fill => Array.from({ length: 10 }, () => Array(10).fill(fill));
@@ -7058,6 +7167,11 @@ function rmDraw() {
   const m = window.GameModules[rmGameType];
   const cvs = document.getElementById('rm-canvas');
   if (!m || !cvs) return;
+
+  if (rmGameType === 'BLACKJACK') {
+    drawBlackjackRecordReplay();
+    return;
+  }
 
   // 非棋盘玩法：用文字战报代替盘面，{side, action, value} 直接翻译成人话
   if (m.html) {
