@@ -76,7 +76,7 @@ public class GameServerHandler extends SimpleChannelInboundHandler<Object> {
         handlers.put(GameMessage.Type.LEAVE, (conn, msg) -> handleLeave(conn));
         handlers.put(GameMessage.Type.RECONNECT, this::handleReconnect);
         handlers.put(GameMessage.Type.SURRENDER, (conn, msg) -> handleSurrender(conn));
-        handlers.put(GameMessage.Type.PING, (conn, msg) -> {});
+        handlers.put(GameMessage.Type.PING, this::handlePing);
     }
 
     // ============ 入站处理：支持 JSON 和 Binary 两种协议 ============
@@ -217,6 +217,11 @@ public class GameServerHandler extends SimpleChannelInboundHandler<Object> {
         GameMessage res = new GameMessage(GameMessage.Type.ROOM_LIST);
         res.setData(roomManager.getRoomsListJson());
         Player.sendMessageTo(conn, gson.toJson(res));
+    }
+
+    /** 应用层心跳回执：浏览器用它检测 readyState 仍为 OPEN 的半开连接。 */
+    private void handlePing(Channel conn, GameMessage ignored) {
+        Player.sendMessageTo(conn, gson.toJson(new GameMessage(GameMessage.Type.PING)));
     }
 
     /**

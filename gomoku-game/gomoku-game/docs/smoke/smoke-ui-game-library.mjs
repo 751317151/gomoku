@@ -82,7 +82,12 @@ class Browser {
       + 'try{const m=JSON.parse(data);if(m.type==="JOIN")window.__joins.push(m);}catch(_){}return nativeSend.call(this,data);};'
     });
     await page.viewport(1280); await page.send('Page.navigate', { url: APP });
-    await until(() => page.eval('typeof joinGame === "function" && restoreAccountDone'), '页面脚本就绪'); return page;
+    try {
+      await until(() => page.eval('typeof joinGame === "function" && restoreAccountDone'), '页面脚本就绪');
+    } catch (error) {
+      throw new Error((error.message || error) + '；浏览器错误: ' + JSON.stringify(this.errors));
+    }
+    return page;
   }
 }
 class Page {
@@ -107,9 +112,19 @@ class Page {
   async search(text) {
     await this.click('#game-search'); await this.key('a', 'KeyA', 65, 2); await this.key('Backspace', 'Backspace', 8);
     if (text) await this.send('Input.insertText', { text });
+    await until(() => this.eval('document.getElementById("game-search").value===' + JSON.stringify(text)
+      + '&&gameLibraryQuery===' + JSON.stringify(text)), '搜索过滤完成');
   }
   types() { return this.eval('[...document.querySelectorAll("#game-selector .game-card")].map(c=>c.dataset.gameType)'); }
-  viewport(width) { return this.send('Emulation.setDeviceMetricsOverride', { width, height: width === 1280 ? 1000 : 844, deviceScaleFactor: 1, mobile: width !== 1280 }); }
+  async viewport(width) {
+    await this.send('Emulation.setDeviceMetricsOverride', {
+      width,
+      height: width === 1280 ? 1000 : 844,
+      deviceScaleFactor: 1,
+      mobile: width !== 1280 && width !== 320
+    });
+    await until(() => this.eval('innerWidth===' + width), width + 'px视口稳定');
+  }
   async login() {
     await this.eval('document.getElementById("ws-url").value=' + JSON.stringify(WS)); await this.click('#join-button');
     await until(() => this.eval('gameState==="LOBBY"&&document.getElementById("lobby-screen").style.display==="block"&&!!document.querySelector("#game-selector .game-card")'), '游客进入大厅', 20000);
@@ -185,6 +200,7 @@ try {
   check('清空搜索恢复列表并回到输入框', (await page.types()).length === 24 && await page.eval('document.activeElement.id==="game-search"'));
   await page.search('２１点'); check('全角数字名称搜索', JSON.stringify(await page.types()) === '["BLACKJACK"]');
   await page.key('Escape', 'Escape', 27);
+  await until(() => page.eval('document.getElementById("game-search").value===""&&gameLibraryQuery===""&&document.querySelectorAll("#game-selector .game-card").length===24'), 'Escape清空搜索');
   check('Escape清空搜索且不丢焦点', (await page.types()).length === 24 && await page.eval('document.activeElement.id==="game-search"'));
   await page.click('#game-favorites-filter'); check('仅收藏展示两个常玩玩法', JSON.stringify(await page.types()) === '["BATTLESHIP","UNO"]');
   await page.click('[data-category="board"]'); check('分类与收藏取交集', JSON.stringify(await page.types()) === '["BATTLESHIP"]');
@@ -208,7 +224,9 @@ try {
   await until(() => page.eval('readGameFavorites().length===1&&readGameFavorites()[0]==="UNO"'), '非法收藏过滤'); check('未知原型键与重复收藏不进入界面', JSON.stringify(await page.types()) === '["UNO"]');
   await page.eval('window.__nativeSetItem=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k==='
     + JSON.stringify(FAVORITES) + ')throw new DOMException("test quota","QuotaExceededError");return window.__nativeSetItem.call(this,k,v);}');
-  await page.click('#game-library-reset'); await page.search('海战'); await page.click('[data-favorite="BATTLESHIP"]');
+  await page.click('#game-library-reset'); await page.search('海战');
+  await until(() => page.eval('gameLibraryQuery==="海战"&&document.querySelector("#game-selector [data-favorite=\\"BATTLESHIP\\"]")'), '收藏前搜索结果渲染');
+  await page.click('[data-favorite="BATTLESHIP"]');
   check('存储不可写时保留本次收藏并明确提示', await page.eval('readGameFavorites().includes("BATTLESHIP")&&document.getElementById("game-library-help").textContent.includes("刷新后可能丢失")'));
   await page.eval('Storage.prototype.setItem=window.__nativeSetItem'); await page.click('#game-search-clear'); await page.click('#game-favorites-filter');
   await page.click('[data-favorite="BATTLESHIP"]');
@@ -216,14 +234,16 @@ try {
   await page.key(' ', 'Space', 32);
   check('移除最后收藏后焦点回到筛选且空态可恢复', (await page.types()).length === 0 && await page.eval('document.activeElement.id==="game-favorites-filter"&&!document.getElementById("game-library-empty").hidden'));
   await page.click('#game-library-empty-reset'); await page.search('UNO'); await page.click('[data-favorite="UNO"]');
+  await until(() => page.eval('readGameFavorites().includes("UNO")'), '搜索结果收藏更新');
   await page.click('#game-search-clear'); await page.search('海战'); await page.click('[data-favorite="BATTLESHIP"]');
+  await until(() => page.eval('readGameFavorites().includes("BATTLESHIP")'), '搜索结果收藏更新');
   await page.click('#game-search-clear'); await page.click('#game-favorites-filter');
   for (const width of [1280, 390, 320]) {
     await page.viewport(width); await page.eval('document.querySelector(".game-library").scrollIntoView({block:"start"})'); await sleep(150);
     const layoutScript = '(() => {const root=document.querySelector(".game-library"),r=root.getBoundingClientRect();'
       + 'const controls=[...root.querySelectorAll("button,input")].filter(e=>e.getClientRects().length);'
       + 'return {vw:innerWidth,pageWidth:document.documentElement.scrollWidth,left:r.left,right:r.right,'
-      + 'small:controls.filter(e=>e.getBoundingClientRect().height<44).map(e=>({id:e.id,cls:e.className,h:e.getBoundingClientRect().height})),'
+      + 'small:controls.filter(e=>e.getBoundingClientRect().height<44).map(e=>({id:e.id,cls:e.className,h:e.getBoundingClientRect().height,minHeight:getComputedStyle(e).minHeight,boxSizing:getComputedStyle(e).boxSizing})),'
       + 'overlap:[...root.querySelectorAll(".game-card")].some(c=>{const name=c.querySelector(".game-card-name").getBoundingClientRect();const range=document.createRange();range.selectNodeContents(c.querySelector(".game-card-icon"));const icon=range.getBoundingClientRect();return [...c.querySelectorAll(".btn-rules,.game-card-favorite")].some(b=>{const r=b.getBoundingClientRect();return r.bottom>name.top||(r.left<icon.right&&r.right>icon.left&&r.top<icon.bottom&&r.bottom>icon.top);});})};})()';
     const layout = await page.eval(layoutScript);
     check(width + 'px玩法库与页面没有横向溢出', layout.left >= 0 && layout.right <= width + 1 && layout.pageWidth <= width + 1, layout);

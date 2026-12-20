@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="棋战大厅">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=183">
+<link rel="stylesheet" href="style.css?v=237">
 </head>
 <body>
 
@@ -21,7 +21,7 @@
 </div>
 
 <!-- CONFIRM DIALOG -->
-<div class="confirm-overlay" id="confirm-dialog">
+<div class="confirm-overlay" id="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirm-msg">
   <div class="confirm-box">
     <p id="confirm-msg">确定要认输吗？</p>
     <div class="confirm-btns">
@@ -32,7 +32,7 @@
 </div>
 
 <!-- 原生对话框保留键盘焦点约束、Esc 关闭与关闭后的焦点恢复。 -->
-<dialog id="room-invite-dialog" class="room-invite-dialog" aria-labelledby="room-invite-title"
+<dialog id="room-invite-dialog" class="room-invite-dialog" aria-modal="true" aria-labelledby="room-invite-title"
         aria-describedby="room-invite-detail">
   <div class="room-invite-head">
     <span class="room-invite-eyebrow">一起玩，才有意思</span>
@@ -55,21 +55,21 @@
 </dialog>
 
 <!-- 人机对战难度选择（替代浏览器原生 prompt） -->
-<div class="difficulty-overlay" id="difficulty-dialog">
+<div class="difficulty-overlay" id="difficulty-dialog" role="dialog" aria-modal="true" aria-labelledby="difficulty-title">
   <div class="difficulty-box">
-    <div class="difficulty-title">人机对战</div>
+    <h2 class="difficulty-title" id="difficulty-title">人机对战</h2>
     <div class="difficulty-game" id="difficulty-game">五子棋</div>
     <div class="difficulty-sub">选择电脑难度</div>
     <div class="difficulty-options">
-      <button class="difficulty-opt" data-diff="2">
+      <button type="button" class="difficulty-opt" data-diff="2" aria-pressed="false">
         <span class="d-name">简单</span>
         <span class="d-desc">适合熟悉规则</span>
       </button>
-      <button class="difficulty-opt selected" data-diff="4">
+      <button type="button" class="difficulty-opt selected" data-diff="4" aria-pressed="true">
         <span class="d-name">中等</span>
         <span class="d-desc">有来有回</span>
       </button>
-      <button class="difficulty-opt" data-diff="6">
+      <button type="button" class="difficulty-opt" data-diff="6" aria-pressed="false">
         <span class="d-name">困难</span>
         <span class="d-desc">全力应战</span>
       </button>
@@ -78,19 +78,19 @@
     <div id="deck-section" style="display:none">
       <div class="difficulty-sub" style="margin:18px 0 10px">选择套牌</div>
       <div class="deck-options">
-        <button class="deck-opt selected" data-deck="BALANCED">
+        <button type="button" class="deck-opt selected" data-deck="BALANCED" aria-pressed="true">
           <span class="d-name">均衡</span>
           <span class="d-desc">攻守兼备，适合上手</span>
         </button>
-        <button class="deck-opt" data-deck="AGGRO">
+        <button type="button" class="deck-opt" data-deck="AGGRO" aria-pressed="false">
           <span class="d-name">快攻</span>
           <span class="d-desc">低费铺场 + 直伤，抢节奏</span>
         </button>
-        <button class="deck-opt" data-deck="CONTROL">
+        <button type="button" class="deck-opt" data-deck="CONTROL" aria-pressed="false">
           <span class="d-name">控制</span>
           <span class="d-desc">清场、治疗与大随从，拖后期</span>
         </button>
-        <button class="deck-opt" data-deck="CUSTOM">
+        <button type="button" class="deck-opt" data-deck="CUSTOM" aria-pressed="false">
           <span class="d-name">自定义</span>
           <span class="d-desc">自己挑选 30 张</span>
         </button>
@@ -136,10 +136,10 @@
     <div class="field-label">你的昵称</div>
     <input class="field-input" type="text" id="player-name" placeholder="输入昵称..." maxlength="16">
 
-    <div class="account-tabs" role="tablist" aria-label="登录方式">
-      <button type="button" class="account-tab active" id="tab-guest" onclick="switchAuthTab('guest')">游客试玩</button>
-      <button type="button" class="account-tab" id="tab-login" onclick="switchAuthTab('login')">登录</button>
-      <button type="button" class="account-tab" id="tab-register" onclick="switchAuthTab('register')">注册账号</button>
+    <div class="account-tabs" role="tablist" aria-label="登录方式" aria-orientation="horizontal">
+      <button type="button" role="tab" class="account-tab active" id="tab-guest" aria-selected="true" tabindex="0" aria-controls="account-fields" onclick="switchAuthTab('guest')">游客试玩</button>
+      <button type="button" role="tab" class="account-tab" id="tab-login" aria-selected="false" tabindex="-1" aria-controls="account-fields" onclick="switchAuthTab('login')">登录</button>
+      <button type="button" role="tab" class="account-tab" id="tab-register" aria-selected="false" tabindex="-1" aria-controls="account-fields" onclick="switchAuthTab('register')">注册账号</button>
     </div>
     <div id="account-fields" class="account-fields" hidden>
       <input class="field-input" type="text" id="account-username" placeholder="用户名（3–20 位）" maxlength="20" autocomplete="username">
@@ -294,16 +294,18 @@
 <!-- MAIN -->
 <div id="lobby-screen">
   <div class="lobby-header">
-    <div class="lobby-title">游戏大厅 <span class="online-count" id="online-count">在线 —</span></div>
+    <div class="lobby-title">
+      <span class="lobby-title-mark" aria-hidden="true">♟</span>
+      <span class="lobby-title-stack"><small>THE GAME ROOM</small><strong>游戏大厅</strong></span>
+      <span class="online-count" id="online-count">在线 —</span>
+    </div>
     <div class="lobby-actions">
       <label class="player-count-label">人数 <select id="room-player-count" aria-label="房间人数"><option value="2">2 人</option></select></label>
       <input class="join-code-input" id="join-code" maxlength="12" placeholder="输入房号"
              autocomplete="off" onkeydown="if (event.key === 'Enter') joinByCode()">
       <button class="btn-outline" onclick="joinByCode()">加入房间</button>
-      <button class="btn-match" onclick="quickMatch()">⚡ 快速匹配</button>
       <button class="btn-outline" onclick="createRoom()">创建房间</button>
-      <button class="btn-outline" onclick="refreshRooms()">刷新列表</button>
-      <button class="btn-solo-top" onclick="startSoloQuick()">▶ 人机对战</button>
+      <button class="btn-outline" id="room-list-refresh" onclick="refreshRooms()">刷新列表</button>
       <button class="btn-outline" onclick="showOnboarding()">新手指南</button>
       <button class="btn-outline" id="my-reports-entry" type="button" onclick="openMyReports()">我的举报</button>
       <button class="btn-outline" id="admin-entry" style="display:none" onclick="openAdmin()">治理后台</button>
@@ -316,11 +318,45 @@
   <!-- 限时加成活动：由管理端配置，结算时按当时活动追加经验 -->
   <div class="event-strip" id="event-strip" style="display:none" aria-live="polite"></div>
 
+  <section class="lobby-hero" aria-labelledby="lobby-hero-title">
+    <div class="lobby-hero-copy">
+      <div class="lobby-hero-kicker"><span aria-hidden="true"></span> BOARD GAME CLUB · EST. TONIGHT</div>
+      <h1 id="lobby-hero-title">今晚，<em>下一局由你决定。</em></h1>
+      <p class="lobby-hero-lede">从经典棋盘到热闹派对，挑一款喜欢的玩法，把朋友叫上桌。</p>
+      <div class="lobby-hero-current" aria-live="polite">
+        <span class="lobby-hero-current-label">当前选中</span>
+        <strong id="game-library-selected">已选：五子棋</strong>
+        <span class="lobby-hero-current-separator" aria-hidden="true"></span>
+        <span class="lobby-hero-current-name" id="lobby-hero-game-title">五子棋</span>
+        <small id="lobby-hero-game-description">连成五子</small>
+        <button type="button" id="game-library-reveal" hidden>在玩法列表中定位</button>
+      </div>
+      <div class="lobby-hero-actions">
+        <button type="button" class="lobby-hero-primary" onclick="startSoloQuick()"><span aria-hidden="true">♟</span> 与电脑练一局</button>
+        <button type="button" class="lobby-hero-secondary" onclick="quickMatch()"><span aria-hidden="true">⚡</span> 匹配在线玩家</button>
+      </div>
+      <div class="lobby-hero-footnote"><span>24 款玩法</span><i></i><span>2–8 人同桌</span><i></i><span>好友 · 人机 · 匹配</span></div>
+    </div>
+    <div class="lobby-hero-scene" aria-hidden="true">
+      <div class="lobby-hero-scene-label">THE NEXT MOVE IS YOURS</div>
+      <div class="lobby-hero-board">
+        <span class="lobby-hero-stone stone-dark stone-one"></span>
+        <span class="lobby-hero-stone stone-light stone-two"></span>
+        <span class="lobby-hero-stone stone-dark stone-three"></span>
+        <span class="lobby-hero-stone stone-light stone-four"></span>
+        <span class="lobby-hero-stone stone-dark stone-five"></span>
+        <span class="lobby-hero-star"></span>
+      </div>
+      <div class="lobby-hero-stamp"><strong>24</strong><span>种玩法<br>等你开局</span></div>
+      <div class="lobby-hero-table-note">从一颗棋子<br>到整晚的好局</div>
+    </div>
+  </section>
+
   <div id="recommendation-strip" class="recommendation-strip" hidden aria-live="polite"></div>
   <section class="game-library" aria-labelledby="game-library-title">
     <div class="game-library-heading">
-      <div><h2 id="game-library-title">找到下一场好局</h2><p id="game-library-help">按名称或英文名查找，收藏保存在此浏览器。</p></div>
-      <div class="game-library-current"><strong id="game-library-selected">已选：五子棋</strong><button type="button" id="game-library-reveal" hidden>显示已选玩法</button></div>
+      <div><div class="lobby-section-kicker">CHOOSE YOUR TABLE</div><h2 id="game-library-title">挑一款，开桌。</h2><p id="game-library-help">按名称或英文名查找，收藏保存在此浏览器。</p></div>
+      <div class="game-library-heading-note"><span class="game-library-heading-dot"></span> 新朋友也能马上上手</div>
     </div>
     <div class="game-library-tools">
       <div class="game-search-field"><label for="game-search" class="game-search-label">找玩法</label>
@@ -338,9 +374,20 @@
   </section>
 
   <div class="lobby-columns">
-    <div style="flex:1;">
-      <div class="room-list" id="room-list-container"></div>
-    </div>
+    <section class="room-lobby-panel" aria-labelledby="room-lobby-title">
+      <div class="room-lobby-head">
+        <div>
+          <div class="lobby-section-kicker">OPEN TABLES</div>
+          <h2 id="room-lobby-title">正在找人的房间</h2>
+          <p id="room-lobby-help">只显示当前玩法的房间；满员或已结束的房间可进入观战。</p>
+        </div>
+        <div class="room-lobby-meta">
+          <span id="room-list-summary" role="status" aria-live="polite">加载房间中…</span>
+          <button type="button" class="btn-outline" id="room-list-refresh-inline" onclick="refreshRooms()">刷新</button>
+        </div>
+      </div>
+      <div class="room-list" id="room-list-container" aria-live="polite" aria-busy="true"></div>
+    </section>
     <div style="min-width:260px;display:flex;flex-direction:column;gap:16px;">
       <div class="panel leaderboard-panel">
         <div class="panel-title"><span id="lb-title">排行榜</span><button type="button" class="btn-outline" id="lb-refresh" aria-label="刷新当前排行榜">刷新</button></div>
@@ -456,16 +503,26 @@
 </div>
 
 <!-- 棋谱复盘弹窗 -->
-<div class="replay-modal" id="replay-modal">
+<dialog class="replay-modal" id="replay-modal" aria-modal="true" aria-labelledby="rm-title">
   <div class="replay-modal-box">
     <div class="replay-modal-head">
       <div>
-        <div class="replay-modal-title" id="rm-title">对局复盘</div>
+        <h2 class="replay-modal-title" id="rm-title">对局复盘</h2>
         <div class="replay-modal-sub" id="rm-sub"></div>
       </div>
-      <button class="leave-btn" id="rm-share" style="display:none" onclick="copyReplayShare()">分享</button>
-      <button class="leave-btn" onclick="closeRecordReplay()">关闭</button>
+      <button type="button" class="btn-outline" id="rm-share" style="display:none" onclick="copyReplayShare()" aria-label="分享当前复盘进度">分享</button>
+      <button type="button" class="leave-btn" id="rm-close" onclick="closeRecordReplay()" autofocus>关闭</button>
     </div>
+    <div class="rm-feedback" id="rm-feedback" hidden>
+      <p id="rm-message" role="status"></p>
+      <button type="button" class="btn-outline" id="rm-retry" onclick="retryRecordReplay()" hidden>重试加载</button>
+    </div>
+    <div class="rm-share-panel" id="rm-share-panel" hidden>
+      <p id="rm-share-status" role="status"></p>
+      <input type="url" class="field-input" id="rm-share-url" aria-label="当前帧复盘链接" readonly hidden>
+    </div>
+    <div id="rm-content" hidden>
+    <nav class="rm-round-nav" id="rm-round-nav" aria-label="按轮跳转" hidden></nav>
     <div class="replay-modal-body">
       <canvas id="rm-canvas"></canvas>
       <!-- 非棋盘玩法（回合制对战）的复盘：没有盘面，用文字战报回放 -->
@@ -516,6 +573,20 @@
         </section>
         <div class="rm-rpg-log rm-hc-log" id="rm-hc-log" aria-label="比大小行动记录"></div>
       </section>
+      <section class="rm-dice-race-replay" id="rm-dice-race-replay" style="display:none" aria-label="骰子竞速复盘">
+        <div class="rm-dr-status" id="rm-dr-status" role="status" aria-live="polite"></div>
+        <div class="rm-dr-players" id="rm-dr-players" aria-label="各席累计比分"></div>
+        <section class="rm-dr-round" aria-label="本轮骰点与得分">
+          <div class="rm-dr-round-head"><h3>本轮竞速</h3><span id="rm-dr-round-label"></span></div>
+          <div class="rm-dr-rounds" id="rm-dr-rounds"></div>
+        </section>
+        <div class="rm-rpg-log rm-dr-log" id="rm-dr-log" aria-label="骰子竞速行动记录"></div>
+      </section>
+      <section class="rm-gem-auction-replay" id="rm-gem-auction-replay" style="display:none" aria-label="宝石拍卖复盘">
+        <div class="rm-ga-lot" id="rm-ga-lot" role="status" aria-live="polite"></div>
+        <div class="rm-ga-seats" id="rm-ga-seats" aria-label="出价、收藏与剩余金币"></div>
+        <div class="rm-rpg-log rm-ga-log" id="rm-ga-log" aria-label="宝石拍卖行动记录"></div>
+      </section>
     </div>
     <div class="replay-modal-ctrl">
       <button class="btn-outline" aria-label="上一步" onclick="rmStep(-1)">|&lt;</button>
@@ -524,18 +595,19 @@
       <input type="range" id="rm-slider" aria-label="复盘进度" min="0" max="0" value="0" oninput="rmSeek(this.value)">
       <span id="rm-step-text" class="replay-modal-step">0/0</span>
     </div>
+    </div>
   </div>
-</div>
+</dialog>
 
 <!-- 成就墙：完整成就 + 筛选；数据与成长面板同源（/api/me/progress 派生） -->
-<div class="achv-modal" id="achv-modal">
+<div class="achv-modal" id="achv-modal" role="dialog" aria-modal="true" aria-labelledby="achv-title" aria-describedby="achv-sub">
   <div class="achv-box">
     <div class="achv-head">
       <div>
-        <div class="achv-title">成就墙</div>
+        <h2 class="achv-title" id="achv-title">成就墙</h2>
         <div class="achv-sub" id="achv-sub">—</div>
       </div>
-      <button class="leave-btn" onclick="closeAchievementWall()">关闭</button>
+      <button type="button" class="leave-btn" id="achv-close" onclick="closeAchievementWall()" aria-label="关闭成就墙">关闭</button>
     </div>
     <div class="achv-tabs" role="tablist" aria-label="成就筛选">
       <button class="achv-tab active" data-filter="all" onclick="setAchievementFilter('all')">全部</button>
@@ -583,26 +655,26 @@
 </div>
 
 <!-- 好友私聊弹窗（仅大厅好友面板入口；消息不落盘，刷新后清空） -->
-<div class="dm-modal" id="dm-modal">
+<div class="dm-modal" id="dm-modal" role="dialog" aria-modal="true" aria-labelledby="dm-title">
   <div class="dm-box">
     <div class="dm-head">
       <div class="dm-title" id="dm-title">私聊</div>
-      <button class="leave-btn" onclick="closeDm()">关闭</button>
+      <button type="button" class="leave-btn" id="dm-close" onclick="closeDm()" aria-label="关闭私聊">关闭</button>
     </div>
     <div class="dm-messages" id="dm-messages"></div>
     <div class="dm-input-row">
       <input id="dm-input" maxlength="200" placeholder="输入消息，回车发送…" autocomplete="off" onkeydown="if (event.key === 'Enter') sendDm()">
-      <button class="btn-outline" onclick="sendDm()">发送</button>
+      <button type="button" class="btn-outline" id="dm-send" onclick="sendDm()">发送</button>
     </div>
   </div>
 </div>
 
 <!-- 举报弹窗：选玩家 + 原因，提交给运营核实 -->
-<div class="dm-modal" id="report-modal">
+<div class="dm-modal" id="report-modal" role="dialog" aria-modal="true" aria-labelledby="report-title">
   <div class="dm-box">
     <div class="dm-head">
-      <div class="dm-title">举报玩家</div>
-      <button class="leave-btn" onclick="closeReport()">关闭</button>
+      <div class="dm-title" id="report-title">举报玩家</div>
+      <button type="button" class="leave-btn" id="report-close" onclick="closeReport()" aria-label="关闭举报表单">关闭</button>
     </div>
     <div class="report-body">
       <label class="report-label">举报对象
@@ -644,11 +716,11 @@
 </div>
 
 <!-- 管理后台（仅在 URL 带 ?admin=1 且配置了 ADMIN_TOKEN 时可用） -->
-<div class="dm-modal" id="admin-modal">
+<div class="dm-modal" id="admin-modal" role="dialog" aria-modal="true" aria-labelledby="admin-title">
   <div class="admin-box">
     <div class="dm-head">
-      <div class="dm-title">运营治理 · 举报处理</div>
-      <button class="leave-btn" onclick="closeAdmin()">关闭</button>
+      <div class="dm-title" id="admin-title">运营治理 · 举报处理</div>
+      <button type="button" class="leave-btn" id="admin-close" onclick="closeAdmin()" aria-label="关闭治理后台">关闭</button>
     </div>
     <div class="admin-tabs">
       <button class="account-tab active" id="admin-tab-reports" onclick="switchAdminTab('reports')">举报处理</button>
@@ -786,6 +858,20 @@
 <main id="game-screen" style="display:none;">
   <!-- LEFT: PLAYERS -->
   <div>
+    <div class="match-helper" id="match-helper" style="display:none">
+      <div class="match-helper-head">
+        <span class="match-dot"></span>
+        <span id="match-elapsed">匹配中 · 已等待 0:00</span>
+      </div>
+      <div class="match-summary" id="match-summary" role="status" aria-live="polite"></div>
+      <div class="match-helper-hint" id="match-hint">正在寻找同玩法的在线玩家…</div>
+      <div class="match-helper-actions">
+        <button class="btn-outline" id="match-fill-ai" onclick="fillSeatsWithAI()">补齐电脑开局</button>
+        <button class="btn-outline" data-room-invite onclick="openRoomInvite()">邀请好友</button>
+        <button class="btn-outline" onclick="leaveRoom()">返回大厅</button>
+      </div>
+    </div>
+
     <div class="panel" style="margin-bottom:16px">
       <div class="panel-title">对战玩家</div>
       <div id="player-seats">
@@ -823,19 +909,6 @@
         <p id="coach-answer" role="status"></p>
       </details>
       <div class="status-area waiting" id="status-msg">等待连接...</div>
-      <div class="match-helper" id="match-helper" style="display:none">
-        <div class="match-helper-head">
-          <span class="match-dot"></span>
-          <span id="match-elapsed">匹配中 · 已等待 0:00</span>
-        </div>
-        <div class="match-summary" id="match-summary" role="status" aria-live="polite"></div>
-        <div class="match-helper-hint" id="match-hint">正在寻找同玩法的在线玩家…</div>
-        <div class="match-helper-actions">
-          <button class="btn-outline" id="match-fill-ai" onclick="fillSeatsWithAI()">补齐电脑开局</button>
-          <button class="btn-outline" data-room-invite onclick="openRoomInvite()">邀请好友</button>
-          <button class="btn-outline" onclick="leaveRoom()">返回大厅</button>
-        </div>
-      </div>
       <div style="padding:4px 16px 8px;display:none" id="surrender-row">
         <button class="leave-btn" id="pass-btn" onclick="sendPass()" style="display:none;width:100%;margin-bottom:6px;border-color:var(--accent2);color:var(--accent2)">停一手</button>
         <button class="leave-btn" id="surrender-btn" onclick="surrender()" style="width:100%;margin-bottom:6px;border-color:var(--accent);color:var(--accent)">认输</button>
@@ -848,6 +921,7 @@
   <div class="board-container">
     <div class="board-wrapper">
       <canvas id="board-canvas"></canvas>
+      <div id="board-keyboard-status" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
       <!-- 非棋盘玩法（回合制对战）的渲染面板：与画布互斥显示 -->
       <div id="rpg-panel" class="rpg-panel" style="display:none">
         <div class="rpg-arena">
@@ -1019,8 +1093,8 @@
         <div id="bomb-cat-peek" class="bomb-cat-peek" hidden></div>
         <div id="bomb-cat-log" class="quiz-log"></div>
       </div>
-      <div id="gameover-overlay">
-        <div class="gameover-content" id="gameover-content" tabindex="0" aria-label="本局结算详情">
+      <div id="gameover-overlay" role="dialog" aria-modal="true" aria-labelledby="gameover-result" aria-describedby="gameover-sub">
+        <div class="gameover-content" id="gameover-content" tabindex="-1" aria-label="本局结算详情">
           <div class="gameover-summary">
             <div class="gameover-result" id="gameover-result">胜利！</div>
             <div class="gameover-sub" id="gameover-sub"></div>
@@ -1100,16 +1174,16 @@
 
 </main>
 
-  <script src="js/games.js?v=183"></script>
-  <script src="js/hidden-info-games.js?v=183"></script>
-  <script src="js/protocol-codec.js?v=183"></script>
-  <script src="js/lobby-games.js?v=183"></script>
-  <script src="js/lobby-leaderboard.js?v=183"></script>
-  <script src="js/lobby-history.js?v=183"></script>
-  <script src="js/room-waiting.js?v=183"></script>
-  <script src="js/high-card.js?v=183"></script>
-  <script src="js/blackjack.js?v=183"></script>
-  <script src="js/account.js?v=183"></script>
-  <script src="app.js?v=183"></script>
+  <script src="js/games.js?v=237"></script>
+  <script src="js/hidden-info-games.js?v=237"></script>
+  <script src="js/protocol-codec.js?v=237"></script>
+  <script src="js/lobby-games.js?v=237"></script>
+  <script src="js/lobby-leaderboard.js?v=237"></script>
+  <script src="js/lobby-history.js?v=237"></script>
+  <script src="js/room-waiting.js?v=237"></script>
+  <script src="js/high-card.js?v=237"></script>
+  <script src="js/blackjack.js?v=237"></script>
+  <script src="js/account.js?v=237"></script>
+  <script src="app.js?v=237"></script>
 </body>
 </html>

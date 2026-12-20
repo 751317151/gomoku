@@ -515,7 +515,7 @@ await withGameBrowser(
       await until(
         () =>
           page.eval(
-            'document.getElementById("replay-modal").classList.contains("show")',
+            'document.getElementById("replay-modal").open && !document.getElementById("rm-content").hidden',
           ),
         "open public archive",
       );

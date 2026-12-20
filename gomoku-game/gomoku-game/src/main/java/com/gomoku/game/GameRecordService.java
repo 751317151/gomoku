@@ -198,6 +198,7 @@ public class GameRecordService {
         detail.setBlackjackReplay(copyBlackjackReplay(record.getBlackjackReplay()));
         detail.setUnoReplay(copyUnoReplay(record.getUnoReplay()));
         detail.setHighCardReplay(copyHighCardReplay(record.getHighCardReplay()));
+        if (record.getDiceRaceReplay() != null) detail.setDiceRaceReplay(record.getDiceRaceReplay().copy());
         int moveLimit = GameType.LIARS_DICE.name().equals(record.getGameType())
                 ? MAX_STORED_LIARS_DICE_MOVES : MAX_STORED_MOVES;
         if (record.getMoveHistory() != null && record.getMoveHistory().size() <= moveLimit) {
@@ -854,6 +855,7 @@ public class GameRecordService {
         copy.setBlackjackReplay(copyBlackjackReplay(source.getBlackjackReplay()));
         copy.setUnoReplay(copyUnoReplay(source.getUnoReplay()));
         copy.setHighCardReplay(copyHighCardReplay(source.getHighCardReplay()));
+        if (source.getDiceRaceReplay() != null) copy.setDiceRaceReplay(source.getDiceRaceReplay().copy());
         if ("HIGH_CARD".equals(source.getGameType()) && source.getMoveHistory() != null) {
             List<int[]> redacted = new ArrayList<>();
             for (int[] move : source.getMoveHistory()) {
@@ -869,11 +871,102 @@ public class GameRecordService {
             }
             copy.setMoveHistory(redacted);
         }
+        if ("DICE_RACE".equals(source.getGameType())) {
+            redactDiceRaceHistory(copy);
+        }
+        if ("GEM_AUCTION".equals(source.getGameType())) {
+            redactGemAuctionHistory(copy);
+        }
         for (GameRecord.Participant participant : copy.getParticipants()) {
             participant.setPlayerId(null);
             participant.setIdentityId(null);
         }
         return copy;
+    }
+
+    private static void redactDiceRaceHistory(GameRecord copy) {
+        List<int[]> history = copy.getMoveHistory();
+        List<List<int[]>> effects = copy.getMoveEffects();
+        boolean legacy = copy.getDiceRaceReplay() == null;
+        Map<Integer, int[]> pending = new HashMap<>();
+        for (int index = 0; history != null && index < history.size(); index++) {
+            int[] move = history.get(index);
+            if (move == null || move.length < 2) continue;
+            if (legacy && move.length == 4 && move[1] >= 0 && move[1] < DiceRaceEngine.CHOICES) {
+                pending.put(move[0], move);
+                List<int[]> group = effects != null && index < effects.size() ? effects.get(index) : null;
+                if (group != null && group.size() >= 2 && group.stream().allMatch(effect -> effect != null
+                        && effect.length == 4 && java.util.Arrays.equals(pending.get(effect[0]), effect))) {
+                    for (int[] effect : group) pending.remove(effect[0]);
+                }
+            } else if (!legacy || !wasDiceRaceActionRevealed(move)) {
+                hideDiceRaceAction(move);
+            }
+        }
+        for (int[] move : pending.values()) if (move[2] <= 0) hideDiceRaceAction(move);
+        if (effects != null) effects.replaceAll(effect -> new ArrayList<>());
+    }
+
+    private static boolean wasDiceRaceActionRevealed(int[] move) {
+        if (move.length != 8 || move[1] < 0) return false;
+        if (move[1] < DiceRaceEngine.CHOICES) return move[5] > 0 && move[5] <= 6;
+        if (move[1] == DiceRaceEngine.ACTION_BANK) return move[2] > 0;
+        return (move[1] == DiceRaceEngine.ACTION_PUSH || move[1] == DiceRaceEngine.ACTION_SHIELD)
+                && move[7] > 0 && move[7] <= 6;
+    }
+
+    private static void hideDiceRaceAction(int[] move) {
+        move[1] = -2;
+        for (int column = 2; column < move.length; column++) if (column != 4) move[column] = 0;
+    }
+
+    private static void redactGemAuctionHistory(GameRecord copy) {
+        List<int[]> history = copy.getMoveHistory();
+        if (history == null) {
+            copy.setMoveEffects(null);
+            return;
+        }
+        Map<Integer, Integer> lastBySide = new HashMap<>(), coinsBySide = new HashMap<>();
+        boolean[] revealed = new boolean[history.size()];
+        List<List<int[]>> effects = copy.getMoveEffects();
+        Map<Integer, Integer> pending = new HashMap<>();
+        for (int index = 0; index < history.size(); index++) {
+            int[] move = history.get(index);
+            if (move != null && move.length >= 2) {
+                lastBySide.put(move[0], index);
+                pending.put(move[0], index);
+            }
+            if (effects == null || index >= effects.size()) continue;
+            List<int[]> group = effects.get(index);
+            if (group == null || group.isEmpty()) continue;
+            boolean matched = group.size() >= 2 && group.stream().allMatch(effect -> effect != null
+                    && effect.length >= 5 && pending.containsKey(effect[0])
+                    && java.util.Arrays.equals(history.get(pending.get(effect[0])), effect));
+            if (!matched) {
+                group.clear();
+                continue;
+            }
+            for (int[] effect : group) revealed[pending.get(effect[0])] = true;
+            pending.clear();
+        }
+        if (effects != null && effects.size() > history.size()) effects.subList(history.size(), effects.size()).clear();
+        for (int index = 0; index < history.size(); index++) {
+            int[] move = history.get(index);
+            if (move == null) continue;
+            if (move.length >= 2 && move[1] >= 0) {
+                int before = coinsBySide.getOrDefault(move[0], GemAuctionEngine.STARTING_COINS);
+                // 新记录只在揭晓后回填出价；旧记录曾直接保存暗标，须有证据才公开。
+                // 同席位后续行动、结算 effects、实际扣款/得分/回收都能证明该条已揭晓。
+                boolean settled = lastBySide.get(move[0]) > index
+                        || revealed[index]
+                        || (move.length >= 5 && (move[2] > 0
+                            || (move[1] > 0 && move[3] == before - move[1])
+                            || (move[1] == 0 && move[3] > before)))
+                        || (move.length >= 10 && move[9] > 0);
+                if (!settled) move[1] = -2;
+            }
+            if (move.length >= 5) coinsBySide.put(move[0], move[3]);
+        }
     }
 
     /** 记录总数（内存索引范围） */

@@ -74,6 +74,7 @@ let onboardingGameType = 'GOMOKU'; // 首次进入大厅时的入门玩法选择
 let onboardingReturnFocus = null; // 关闭新手引导后恢复焦点
 let currentGameType = 'GOMOKU';   // 当前所在房间的游戏类型
 let selectedFrom = null;          // 象棋选中的起点 {row, col}
+let keyboardCursor = null;        // 画布键盘交互的当前位置
 /** 随机开局玩法的复盘初始盘面（暗棋等）；null 时使用模块自带 initialBoard() */
 let replayInitialBoard = null;
 
@@ -82,7 +83,9 @@ function deepCopyBoard(source) {
   return Array.from(source || [], row => Array.from(row || []));
 }
 let cardAttackFrom = null;        // 卡牌：选中待攻击的己方随从下标
+let cardDraftContextKey = '';
 let nimSelectedPile = null;      // 取石子：选中待取子的堆号
+let nimSelectionKey = '';
 // 卡牌：已点选、但还需要指定目标的法术牌下标（null = 未处于选目标状态）
 let cardPendingTarget = null;
 // 炸弹猫：已点选、但还需要指定偷牌目标的手牌下标与局面版本
@@ -151,11 +154,15 @@ let pendingJoinCode = '';
 let pendingInviteContext = null;
 let inviteJoinPending = false;
 let heartbeatTimer = null;
+let heartbeatTimeoutTimer = null;
+let heartbeatAwaiting = false;
+let heartbeatAckAt = 0;
 let reconnectTimer = null;
 let reconnectAttempts = 0;
 
 const MAX_RECONNECT = 8;
 const HEARTBEAT_INTERVAL = 30000;
+const HEARTBEAT_TIMEOUT_MS = 10000;
 
 // 计时器状态
 let timerData = { stepTime: 30, blackTotal: 300, whiteTotal: 300 };
@@ -266,6 +273,16 @@ function initGameModule(type) {
   if (footer) footer.textContent = m.footer;
   const isHtml = !!m.html;
   targetPlayers = m.defaultPlayers || 2;
+  keyboardCursor = !isHtml ? initialBoardKeyboardCursor(m) : null;
+  canvas.tabIndex = keyboardCursor ? 0 : -1;
+  if (keyboardCursor) {
+    canvas.setAttribute('aria-label', m.name + '棋盘，使用方向键移动焦点，按 Enter 或空格选择当前位置。');
+    canvas.setAttribute('aria-describedby', 'board-keyboard-status');
+  } else {
+    canvas.removeAttribute('aria-label');
+    canvas.removeAttribute('aria-describedby');
+    boardKeyboardStatus.textContent = '';
+  }
 
   // 非棋盘玩法没有盘面：画布与 HTML 面板互斥显示。
   // 这里必须先切显示再设尺寸 —— 对 display:none 的元素取不到布局，
@@ -286,6 +303,7 @@ function initGameModule(type) {
     rpgView = null;
     selectedFrom = null;
     cardAttackFrom = null;
+    cardDraftContextKey = '';
     nimSelectedPile = null;
     cardPendingTarget = null;
   } else {
@@ -304,6 +322,139 @@ let useBinary = false; // 是否使用二进制协议（默认 JSON）
 // ============================================================
 const canvas = document.getElementById('board-canvas');
 const ctx = canvas.getContext('2d');
+const boardKeyboardStatus = document.getElementById('board-keyboard-status');
+
+function boardKeyboardPoint(row, col, module) {
+  const m = module || mod();
+  if (!m?.keyboardGrid || !Number.isInteger(row) || !Number.isInteger(col)
+      || row < 0 || row >= m.rows || col < 0 || col >= m.cols
+      || !Number.isFinite(m.cell) || !Number.isFinite(m.padding)) return null;
+  const offset = m.keyboardGrid === 'cell' || m.keyboardGrid === 'column' || m.keyboardGrid === 'path' ? 0.5 : 0;
+  const top = Number.isFinite(m.top) ? m.top : m.padding;
+  return { x: m.padding + (col + offset) * m.cell, y: top + (row + offset) * m.cell };
+}
+
+function isBoardKeyboardCell(module, row, col) {
+  if (module.keyboardGrid === 'edge') return typeof module.isEdge === 'function' && module.isEdge(row, col);
+  if (module.keyboardGrid === 'path') return typeof module.isKeyboardCell === 'function' && module.isKeyboardCell(row, col);
+  return true;
+}
+
+function initialBoardKeyboardCursor(module) {
+  const m = module;
+  if (!m?.keyboardGrid || !Number.isInteger(m.rows) || !Number.isInteger(m.cols)
+      || m.rows < 1 || m.cols < 1) return null;
+  const middleRow = Math.floor(m.rows / 2);
+  const middleCol = Math.floor(m.cols / 2);
+  if (m.keyboardGrid === 'column') return { row: m.rows - 1, col: middleCol };
+  if (m.keyboardGrid !== 'edge' && m.keyboardGrid !== 'path') {
+    return { row: middleRow, col: middleCol };
+  }
+  let best = null;
+  let bestDistance = Infinity;
+  for (let row = 0; row < m.rows; row++) for (let col = 0; col < m.cols; col++) {
+    if (!isBoardKeyboardCell(m, row, col)) continue;
+    const distance = Math.abs(row - middleRow) + Math.abs(col - middleCol);
+    if (distance < bestDistance) {
+      best = { row, col };
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+function moveBoardKeyboardCursor(key, module) {
+  const m = module || mod();
+  if (!keyboardCursor || !m?.keyboardGrid) return keyboardCursor;
+  const direction = {
+    ArrowLeft: { row: 0, col: -1, x: -1, y: 0 },
+    ArrowRight: { row: 0, col: 1, x: 1, y: 0 },
+    ArrowUp: { row: -1, col: 0, x: 0, y: -1 },
+    ArrowDown: { row: 1, col: 0, x: 0, y: 1 }
+  }[key];
+  if (!direction) return keyboardCursor;
+
+  if (m.keyboardGrid === 'column') {
+    if (direction.col === 0) return keyboardCursor;
+    return {
+      row: keyboardCursor.row,
+      col: Math.max(0, Math.min(m.cols - 1, keyboardCursor.col + direction.col))
+    };
+  }
+  if (m.keyboardGrid !== 'edge' && m.keyboardGrid !== 'path') {
+    return {
+      row: Math.max(0, Math.min(m.rows - 1, keyboardCursor.row + direction.row)),
+      col: Math.max(0, Math.min(m.cols - 1, keyboardCursor.col + direction.col))
+    };
+  }
+
+  const from = boardKeyboardPoint(keyboardCursor.row, keyboardCursor.col, m);
+  let best = null;
+  let bestScore = Infinity;
+  for (let row = 0; row < m.rows; row++) for (let col = 0; col < m.cols; col++) {
+    if (!isBoardKeyboardCell(m, row, col)
+        || (row === keyboardCursor.row && col === keyboardCursor.col)) continue;
+    const point = boardKeyboardPoint(row, col, m);
+    const dx = point.x - from.x;
+    const dy = point.y - from.y;
+    const forward = dx * direction.x + dy * direction.y;
+    if (forward <= 0) continue;
+    const perpendicular = Math.abs(dx * direction.y - dy * direction.x);
+    const score = Math.hypot(dx, dy) + perpendicular * 0.25;
+    if (score < bestScore) {
+      best = { row, col };
+      bestScore = score;
+    }
+  }
+  return best || keyboardCursor;
+}
+
+function updateBoardKeyboardStatus() {
+  if (!boardKeyboardStatus || !keyboardCursor) return;
+  if (replayMode) {
+    boardKeyboardStatus.textContent = '';
+    return;
+  }
+  const m = mod();
+  const { row, col } = keyboardCursor;
+  if (m.keyboardGrid === 'column') {
+    const text = m.name + '，第 ' + (col + 1) + ' 列。按 Enter 或空格将棋子落到该列底部空格。';
+    if (boardKeyboardStatus.textContent !== text) boardKeyboardStatus.textContent = text;
+    return;
+  }
+  const location = '第 ' + (row + 1) + ' 行，第 ' + (col + 1) + ' 列'
+    + (m.keyboardGrid === 'edge' ? '的边' : m.keyboardGrid === 'path' ? '的飞行棋格' : '');
+  const text = m.name + '，' + location + '。方向键移动，回车或空格选择。';
+  if (boardKeyboardStatus.textContent !== text) boardKeyboardStatus.textContent = text;
+}
+
+function drawBoardKeyboardCursor(module) {
+  const m = module || mod();
+  if (!keyboardCursor || document.activeElement !== canvas || replayMode) return;
+  const point = boardKeyboardPoint(keyboardCursor.row, keyboardCursor.col, m);
+  if (!point) return;
+  ctx.save();
+  ctx.strokeStyle = '#fff0b4';
+  ctx.lineWidth = Math.max(2, Math.min(4, m.cell * 0.055));
+  ctx.shadowColor = 'rgba(0,0,0,0.9)';
+  ctx.shadowBlur = 5;
+  if (m.keyboardGrid === 'intersection') {
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, m.cell * 0.47, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (m.keyboardGrid === 'edge') {
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, m.cell * 0.27, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (m.keyboardGrid === 'column') {
+    const top = Number.isFinite(m.top) ? m.top : m.padding;
+    ctx.strokeRect(point.x - m.cell * 0.46, top + 2, m.cell * 0.92, m.rows * m.cell - 4);
+  } else {
+    const size = m.cell * 0.9;
+    ctx.strokeRect(point.x - size / 2, point.y - size / 2, size, size);
+  }
+  ctx.restore();
+}
 
 function drawBoard() {
   const m = mod();
@@ -330,30 +481,58 @@ function drawBoard() {
     replayPlayers: replayMode && m.replayPlayers ? m.replayPlayers(replayMoves, replayEffects, replayIndex, targetPlayers) : null,
     terminalInactiveSides: replayMode && replayIndex === replayMoves.length ? replayTerminalInactiveSides : null
   });
+  updateBoardKeyboardStatus();
+  drawBoardKeyboardCursor(m);
 }
 
 // ============================================================
 // 回合制 RPG 面板渲染
 // ============================================================
+function rpgPanelFighterView(value) {
+  return diceGemRecord(value) && diceGemInt(value.side, 1, 2) && typeof value.name === 'string'
+    && diceGemInt(value.hp, 0, 1000) && diceGemInt(value.maxHp, 1, 1000)
+    && value.hp <= value.maxHp && diceGemInt(value.mp, 0, 1000) && diceGemInt(value.maxMp, 1, 1000)
+    && value.mp <= value.maxMp && diceGemInt(value.potions, 0, 100)
+    && typeof value.shield === 'boolean' && diceGemInt(value.burn, 0, 100)
+    && typeof value.alive === 'boolean';
+}
+function rpgPanelActionView(value) {
+  return diceGemRecord(value) && diceGemInt(value.index, 0, 20)
+    && typeof value.label === 'string' && typeof value.desc === 'string'
+    && diceGemInt(value.mpCost, 0, 1000) && typeof value.available === 'boolean';
+}
+function rpgPanelView(value) {
+  return diceGemRecord(value) && value.kind === 'RPG' && diceGemInt(value.turn, 1, 2)
+    && typeof value.over === 'boolean'
+    && (value.winner === null || value.winner === undefined || diceGemInt(value.winner, 1, 2))
+    && diceGemInt(value.round, 1, 10000) && typeof value.suddenDeath === 'boolean'
+    && Array.isArray(value.fighters) && value.fighters.length === 2
+    && value.fighters.every(rpgPanelFighterView)
+    && new Set(value.fighters.map(fighter => fighter.side)).size === 2
+    && Array.isArray(value.actions) && value.actions.length > 0 && value.actions.length <= 20
+    && value.actions.every(rpgPanelActionView)
+    && new Set(value.actions.map(action => action.index)).size === value.actions.length
+    && (value.log === undefined || (Array.isArray(value.log) && value.log.every(line => typeof line === 'string')));
+}
+function resetRpgPanel(message = '等待战斗状态…') {
+  const round = document.getElementById('rpg-round');
+  const actions = document.getElementById('rpg-actions');
+  const log = document.getElementById('rpg-log');
+  if (round) { round.className = 'rpg-round'; round.textContent = message; }
+  [1, 2].forEach(side => {
+    const fighter = document.getElementById('rpg-fighter-' + side);
+    if (fighter) { fighter.className = 'rpg-fighter'; fighter.innerHTML = '<div class="rpg-name">等待中…</div>'; }
+  });
+  if (actions) actions.innerHTML = '';
+  if (log) log.innerHTML = '';
+}
 function renderRpgPanel() {
   const roundEl = document.getElementById('rpg-round');
   const actionsEl = document.getElementById('rpg-actions');
   const logEl = document.getElementById('rpg-log');
   if (!roundEl || !actionsEl || !logEl) return;
 
-  // 还没收到服务端状态（例如刚进房间）：给占位，避免面板空着像坏了
-  if (!rpgView || !rpgView.fighters) {
-    roundEl.className = 'rpg-round';
-    roundEl.textContent = '等待战斗开始…';
-    document.getElementById('rpg-fighter-1').className = 'rpg-fighter';
-    document.getElementById('rpg-fighter-1').innerHTML = '<div class="rpg-name">等待中…</div>';
-    document.getElementById('rpg-fighter-2').className = 'rpg-fighter';
-    document.getElementById('rpg-fighter-2').innerHTML = '<div class="rpg-name">等待中…</div>';
-    actionsEl.innerHTML = '';
-    logEl.innerHTML = '';
-    return;
-  }
-
+  if (!rpgPanelView(rpgView)) { resetRpgPanel(); return; }
   const v = rpgView;
   const sides = mod().sides || [];
 
@@ -425,37 +604,28 @@ function applyCardAttackHighlight(v, mine, foe, myTurn) {
     .map((m, i) => (m.canAttack === false ? -1 : i))
     .filter((i) => i >= 0);
 
-  const myBoardEl = document.getElementById('card-board-1');
-  const foeBoardEl = document.getElementById('card-board-2');
+  const myBoardEl = document.getElementById('card-board-' + myStone);
+  const foeBoardEl = document.getElementById('card-board-' + (3 - myStone));
   if (!myBoardEl || !foeBoardEl) return;
+  const pendingCard = cardPendingTarget === null
+    ? null : (mine && (mine.hand || []).find(c => c.index === cardPendingTarget)) || null;
+  const pendingBuff = pendingCard?.label === '鼓舞';
+  const selectingOwnTarget = myTurn && cardPendingTarget !== null && pendingBuff;
+  const selectingEnemyTarget = myTurn && (cardAttackFrom !== null
+    || (cardPendingTarget !== null && !!pendingCard && !pendingBuff));
 
   // 自己的随从：可攻击的加高亮，已选中的加选中态
   [...myBoardEl.children].forEach((el, i) => {
-    el.classList.toggle('attack-ready', myTurn && canAttackIdx.includes(i) && cardAttackFrom === null);
-    el.classList.toggle('targetable', cardAttackFrom === i);
+    el.classList.toggle('attack-ready', myTurn && canAttackIdx.includes(i)
+      && cardAttackFrom === null && cardPendingTarget === null);
+    el.classList.toggle('targetable', cardAttackFrom === i || selectingOwnTarget);
   });
 
-  // 正在为法术选目标时，合法目标也要高亮（火球→敌方、鼓舞→己方）
-  if (cardPendingTarget !== null) {
-    const card = (mine && (mine.hand || []).find(c => c.index === cardPendingTarget)) || null;
-    const isBuff = card && card.label === '鼓舞';
-    if (isBuff) {
-      [...myBoardEl.children].forEach((el) => el.classList.add('targetable'));
-    } else {
-      [...foeBoardEl.children].forEach((el) => el.classList.add('targetable'));
-      const foeHeroEl = document.getElementById('card-hero-2');
-      if (foeHeroEl) foeHeroEl.classList.add('targetable');
-    }
-  }
-
-  const choosingTarget = cardAttackFrom !== null || cardPendingTarget !== null;
   // 敌方随从作为目标
-  [...foeBoardEl.children].forEach((el) => {
-    el.classList.toggle('targetable', choosingTarget);
-  });
+  [...foeBoardEl.children].forEach(el => el.classList.toggle('targetable', selectingEnemyTarget));
   // 敌方英雄作为目标
-  const foeHero = document.getElementById('card-hero-2');
-  if (foeHero) foeHero.classList.toggle('targetable', choosingTarget);
+  const foeHero = document.getElementById('card-hero-' + (3 - myStone));
+  if (foeHero) foeHero.classList.toggle('targetable', selectingEnemyTarget);
 
   if (hintEl) {
     if (!myTurn) hintEl.textContent = '';
@@ -465,7 +635,7 @@ function applyCardAttackHighlight(v, mine, foe, myTurn) {
         ? '鼓舞：点一个己方随从强化'
         : '火球术：点敌方随从或英雄';
     }
-    else if (choosingTarget) hintEl.textContent = '已选随从 → 点敌方随从或英雄发起攻击';
+    else if (cardAttackFrom !== null) hintEl.textContent = '已选随从 → 点敌方随从或英雄发起攻击';
     else if (canAttackIdx.length > 0) hintEl.textContent = '可点击己方随从发动攻击';
     else hintEl.textContent = '';
   }
@@ -484,24 +654,78 @@ document.getElementById('rpg-actions').addEventListener('click', function (e) {
 // ============================================================
 // 服务端下发的 view 已按视角裁剪：只包含「我方手牌内容 + 双方公开信息」。
 // 前端据此渲染，不需要也不应该再做任何权限判断。
+function cardDraftContext(v, mine) {
+  return JSON.stringify([
+    roomId, myStone, gameState, currentTurn, actionVersion, moveSeq,
+    (mine?.hand || []).map(card => [card.index, card.label, card.cost, card.needsTarget]),
+    (v.players || []).map(player => [player.side, player.hp, player.mana,
+      (player.board || []).map(minion => [minion.label, minion.atk, minion.hp, minion.canAttack, minion.taunt])])
+  ]);
+}
+function clearCardDrafts() {
+  cardAttackFrom = null;
+  cardPendingTarget = null;
+  cardDraftContextKey = '';
+}
+function cardBattleCardView(value, index) {
+  return diceGemRecord(value) && value.index === index && diceGemInt(value.card, 0, 100000)
+    && typeof value.label === 'string' && diceGemInt(value.cost, 0, 100)
+    && diceGemInt(value.atk, 0, 1000) && diceGemInt(value.hp, 0, 1000)
+    && typeof value.desc === 'string' && typeof value.minion === 'boolean'
+    && typeof value.needsTarget === 'boolean' && typeof value.playable === 'boolean';
+}
+function cardBattleMinionView(value) {
+  return diceGemRecord(value) && diceGemInt(value.card, 0, 100000)
+    && typeof value.label === 'string' && diceGemInt(value.atk, 0, 1000)
+    && diceGemInt(value.hp, 1, 1000) && typeof value.attacked === 'boolean'
+    && ['taunt', 'divineShield', 'lifesteal', 'combo', 'comboActive', 'charge', 'battlecry', 'deathrattle', 'canAttack']
+      .every(key => typeof value[key] === 'boolean');
+}
+function cardBattlePlayerView(value) {
+  if (!diceGemRecord(value) || !diceGemInt(value.side, 1, 2) || typeof value.name !== 'string'
+      || !diceGemInt(value.hp, 0, 1000) || !diceGemInt(value.maxHp, 1, 1000) || value.hp > value.maxHp
+      // The first player turn intentionally starts at 3 mana while maxMana is 2.
+      || !diceGemInt(value.mana, 0, 10) || !diceGemInt(value.maxMana, 0, 10)
+      || !diceGemInt(value.handCount, 0, 30) || !diceGemInt(value.fatigue, 0, 100)
+      || typeof value.deck !== 'string' || typeof value.deckLabel !== 'string'
+      || !Array.isArray(value.board) || value.board.length > 30 || !value.board.every(cardBattleMinionView)) return false;
+  return value.hand === undefined || (Array.isArray(value.hand) && value.hand.length === value.handCount
+    && value.hand.every((card, index) => cardBattleCardView(card, index)));
+}
+function cardBattleView(value) {
+  if (!diceGemRecord(value) || value.kind !== 'CARD' || !diceGemInt(value.turn, 1, 2)
+      || typeof value.over !== 'boolean'
+      || !(value.winner === undefined || value.winner === null || diceGemInt(value.winner, 1, 2))
+      || !diceGemInt(value.deckLeft, 0, 30) || !Array.isArray(value.players)
+      || value.players.length !== 2 || !value.players.every(cardBattlePlayerView)
+      || new Set(value.players.map(player => player.side)).size !== 2
+      || (value.log !== undefined && (!Array.isArray(value.log) || !value.log.every(line => typeof line === 'string')))) return false;
+  const spectator = myId === 'SPECTATOR' || myStone <= 0;
+  return value.players.every(player => {
+    const hasHand = Object.prototype.hasOwnProperty.call(player, 'hand');
+    return spectator ? !hasHand : player.side === myStone ? hasHand : !hasHand;
+  }) && (spectator || value.players.some(player => player.side === myStone));
+}
+function resetCardPanel(message = '等待战斗状态…') {
+  clearCardDrafts();
+  const turn = document.getElementById('card-turn');
+  if (turn) { turn.textContent = message; turn.className = 'card-turn'; }
+  ['card-hero-1', 'card-hero-2', 'card-board-1', 'card-board-2', 'card-hand', 'card-log'].forEach(id => {
+    const element = document.getElementById(id);
+    if (element) element.innerHTML = '';
+  });
+  const hint = document.getElementById('card-attack-hint');
+  if (hint) hint.textContent = '';
+  const endTurn = document.getElementById('card-endturn');
+  if (endTurn) endTurn.disabled = true;
+}
 function renderCardPanel() {
   const turnEl = document.getElementById('card-turn');
   const handEl = document.getElementById('card-hand');
   const logEl = document.getElementById('card-log');
   if (!turnEl || !handEl || !logEl) return;
 
-  if (!rpgView || !rpgView.players) {
-    turnEl.textContent = '等待战斗开始…';
-    turnEl.className = 'card-turn';
-    document.getElementById('card-hero-1').innerHTML = '<div class="card-hero-name">等待中…</div>';
-    document.getElementById('card-hero-2').innerHTML = '<div class="card-hero-name">等待中…</div>';
-    document.getElementById('card-board-1').innerHTML = '';
-    document.getElementById('card-board-2').innerHTML = '';
-    handEl.innerHTML = '';
-    logEl.innerHTML = '';
-    return;
-  }
-
+  if (!cardBattleView(rpgView)) { resetCardPanel(); return; }
   const v = rpgView;
   // 观战者 myStone = 0，找不到"自己"这一方。
   // 服务端对观战视角（viewerSide=0）本就不下发任何 hand 内容 —— 这是正确的隐藏信息；
@@ -509,14 +733,19 @@ function renderCardPanel() {
   const isSpectator = myId === 'SPECTATOR' || myStone === 0;
   const mine = isSpectator ? null : v.players.find(function (p) { return p.side === myStone; });
   const foe = isSpectator ? null : v.players.find(function (p) { return p.side !== myStone; });
-
-  renderCardHero('card-hero-1', v.players[0], v.turn === 1);
-  renderCardHero('card-hero-2', v.players[1], v.turn === 2);
-
-  document.getElementById('card-board-1').innerHTML = renderMinions(v.players[0]);
-  document.getElementById('card-board-2').innerHTML = renderMinions(v.players[1]);
-
+  const contextKey = cardDraftContext(v, mine);
+  if (contextKey !== cardDraftContextKey) {
+    cardAttackFrom = null;
+    cardPendingTarget = null;
+    cardDraftContextKey = contextKey;
+  }
   const myTurn = gameState === 'PLAYING' && !v.over && currentTurn === myStone && myId !== 'SPECTATOR';
+
+  renderCardHero('card-hero-1', v.players[0], v.turn === 1, myTurn);
+  renderCardHero('card-hero-2', v.players[1], v.turn === 2, myTurn);
+
+  document.getElementById('card-board-1').innerHTML = renderMinions(v.players[0], myTurn);
+  document.getElementById('card-board-2').innerHTML = renderMinions(v.players[1], myTurn);
   turnEl.className = 'card-turn' + (myTurn ? ' my-turn' : '');
   turnEl.textContent = v.over ? '本局结束'
     : (myTurn ? '你的回合 · 选择一张牌打出' : '等待对手出牌…') + '（牌库剩余 ' + v.deckLeft + '）';
@@ -562,10 +791,11 @@ function renderCardPanel() {
       : '';
     const pending = (cardPendingTarget === c.index) ? ' pending-target' : '';
     const targetHint = c.needsTarget ? '<span class="c-needs">需指定目标</span>' : '';
-    return '<div class="card-item' + (disabled ? ' disabled' : '') + pending + '" data-hand="' + c.index + '">' +
-      '<div class="c-title"><span>' + escHtml(c.label) + '</span>' +
-        '<span class="c-cost">' + c.cost + '</span></div>' +
-      '<div class="c-desc">' + escHtml(c.desc) + '</div>' + stats + targetHint + '</div>';
+    return '<button type="button" class="card-item' + (disabled ? ' disabled' : '') + pending + '" data-hand="' + c.index
+      + '" aria-pressed="' + String(cardPendingTarget === c.index) + '"' + (disabled ? ' disabled' : '') + '>' +
+      '<span class="c-title"><span>' + escHtml(c.label) + '</span>' +
+        '<span class="c-cost">' + c.cost + '</span></span>' +
+      '<span class="c-desc">' + escHtml(c.desc) + '</span>' + stats + targetHint + '</button>';
   }).join('');
 
   logEl.innerHTML = (v.log || []).map(function (line) {
@@ -577,27 +807,41 @@ function renderCardPanel() {
   applyCardAttackHighlight(v, mine, foe, myTurn);
 }
 
-function renderCardHero(elId, p, isActive) {
+function renderCardHero(elId, p, isActive, myTurn) {
   const el = document.getElementById(elId);
   if (!el || !p) return;
   const isMe = p.side === myStone;
   const icon = (mod().sides[p.side - 1] || {}).icon || 'red';
   const dead = p.hp <= 0;
+  const isSpectator = myId === 'SPECTATOR' || myStone <= 0;
+  const mine = isSpectator ? null : rpgView.players.find(player => player.side === myStone);
+  const pendingCard = cardPendingTarget === null ? null : mine?.hand?.find(card => card.index === cardPendingTarget);
+  const canTarget = !!myTurn && !isSpectator && !isMe && !dead
+    && (cardAttackFrom !== null || (pendingCard && pendingCard.label !== '鼓舞'));
   el.className = 'card-hero' + (isActive && !dead ? ' active' : '') + (dead ? ' dead' : '');
   el.innerHTML =
-    '<div class="card-hero-name"><span class="stone-icon ' + icon + '"></span>' +
+    '<span class="card-hero-name"><span class="stone-icon ' + icon + '"></span>' +
       '<span style="overflow:hidden;text-overflow:ellipsis">' + escHtml(p.name) + '</span>' +
-      (isMe ? '<span class="me">(你)</span>' : '') + '</div>' +
-    '<div class="card-hero-stats">' +
+      (isMe ? '<span class="me">(你)</span>' : '') + '</span>' +
+    '<span class="card-hero-stats">' +
       '<span class="card-hp">♥ ' + p.hp + '/' + p.maxHp + '</span>' +
       '<span class="card-mana">◆ ' + p.mana + '/' + p.maxMana + '</span>' +
       '<span>手牌 ' + p.handCount + '</span>' +
-    '</div>';
+    '</span>';
+  el.type = 'button';
+  el.disabled = !canTarget;
+  el.setAttribute('aria-label', p.name + '，生命 ' + p.hp + ' / ' + p.maxHp + '，手牌 ' + p.handCount + ' 张'
+    + (canTarget ? '，可选为攻击目标' : ''));
 }
 
-function renderMinions(p) {
+function renderMinions(p, myTurn) {
   if (!p || !p.board || p.board.length === 0) return '';
-  return p.board.map(function (m) {
+  const ownSide = p.side === myStone;
+  const isSpectator = myId === 'SPECTATOR' || myStone <= 0;
+  const mine = isSpectator ? null : rpgView.players.find(player => player.side === myStone);
+  const pendingCard = cardPendingTarget === null ? null : mine?.hand?.find(card => card.index === cardPendingTarget);
+  const pendingBuff = pendingCard?.label === '鼓舞';
+  return p.board.map(function (m, index) {
     // 关键词徽标：嘲讽（盾）与召唤失调（沙漏）
     // 召唤失调在服务端由 canAttack 统一判断 —— 非冲锋随从召唤当回合不能攻击，
     // 这里显式标出来，否则玩家会以为「点了没反应」是 bug。
@@ -616,65 +860,73 @@ function renderMinions(p) {
       badges += '<span class="kw sick" title="召唤失调：本回合刚上场，下回合才能攻击">哑</span>';
     }
     const cls = 'card-minion' + (m.taunt ? ' has-taunt' : '') + (m.divineShield ? ' has-shield' : '');
-    return '<div class="' + cls + '" title="' + escHtml(m.label) + '">' +
+    const selectable = ownSide
+      ? pendingCard ? pendingBuff : m.canAttack !== false
+      : pendingCard ? !pendingBuff : cardAttackFrom !== null;
+    const enabled = !!myTurn && !isSpectator && selectable;
+    return '<button type="button" class="' + cls + '" data-card-minion="' + index + '"'
+      + ' aria-label="' + escHtml(m.label) + '，攻击 ' + m.atk + '，生命 ' + m.hp + '"'
+      + ' aria-pressed="' + String(ownSide && cardAttackFrom === index) + '"'
+      + (enabled ? '' : ' disabled') + ' title="' + escHtml(m.label) + '">' +
       '<span class="n">' + escHtml(m.label) + '</span>' +
       '<span class="s"><span class="a">' + m.atk + '</span>/<span class="h">' + m.hp + '</span></span>' +
       badges +
-    '</div>';
+    '</button>';
   }).join('');
 }
 
-// 己方随从点击 -> 选中为攻击者（再点一次取消）
-document.getElementById('card-board-1').addEventListener('click', function (e) {
-  const el = e.target.closest ? e.target.closest('.card-minion') : null;
-  if (!el) return;
-  if (gameState !== 'PLAYING' || currentTurn !== myStone || myId === 'SPECTATOR') return;
-  const idx = [...el.parentElement.children].indexOf(el);
-  if (idx < 0) return;
+// 棋盘 DOM 固定按服务端席位 1/2 排列，操作方向必须按 myStone 映射。
+function cardPendingTargetSide() {
+  if (cardPendingTarget === null || myStone <= 0 || !rpgView?.players) return 0;
+  const me = rpgView.players.find(player => player.side === myStone);
+  const card = me && (me.hand || []).find(item => item.index === cardPendingTarget);
+  if (!card || !card.needsTarget) return 0;
+  return card.label === '鼓舞' ? myStone : 3 - myStone;
+}
 
-  // 先处理"正在为法术选目标"的情况（鼓舞指定己方随从）
+function handleCardMinionClick(event, boardSide) {
+  const element = event.target.closest ? event.target.closest('.card-minion') : null;
+  if (!element || element.disabled || gameState !== 'PLAYING' || currentTurn !== myStone
+      || myStone <= 0 || myId === 'SPECTATOR') return;
+  const index = Number(element.dataset.cardMinion);
+  if (!Number.isInteger(index) || index < 0) return;
+  const targetSide = cardPendingTargetSide();
   if (cardPendingTarget !== null) {
-    const me = rpgView.players.find(p => p.side === myStone);
-    const card = (me.hand || []).find(c => c.index === cardPendingTarget);
-    if (card && card.label === '鼓舞') {
-      sendActionWithTarget(cardPendingTarget, myStone, idx);
-      cardPendingTarget = null;
-      return;
-    }
-    // 火球不能指向己方，忽略这次点击
-    return;
-  }
-
-  cardAttackFrom = (cardAttackFrom === idx) ? null : idx;
-  drawBoard();
-});
-
-// 敌方目标点击：敌方随从 -> 打随从；敌方英雄 -> 打英雄
-document.getElementById('card-board-2').addEventListener('click', function (e) {
-  const el = e.target.closest ? e.target.closest('.card-minion') : null;
-  if (!el) return;
-  const idx = [...el.parentElement.children].indexOf(el);
-  if (idx < 0) return;
-
-  // 正在为火球选目标（敌方随从）
-  if (cardPendingTarget !== null) {
-    sendActionWithTarget(cardPendingTarget, 3 - myStone, idx);
+    if (!targetSide || boardSide !== targetSide) return;
+    const action = cardPendingTarget;
     cardPendingTarget = null;
+    sendActionWithTarget(action, targetSide, index);
+    drawBoard();
     return;
   }
-  if (cardAttackFrom === null) return;
-  sendAttack(cardAttackFrom, idx);
-});
+  if (boardSide === myStone) {
+    const mine = rpgView?.players?.find(player => player.side === myStone);
+    const minion = mine?.board?.[index];
+    if (!minion || minion.canAttack === false) return;
+    cardAttackFrom = cardAttackFrom === index ? null : index;
+    drawBoard();
+    return;
+  }
+  if (boardSide === 3 - myStone && cardAttackFrom !== null) sendAttack(cardAttackFrom, index);
+}
 
-document.getElementById('card-hero-2').addEventListener('click', function () {
-  // 正在为火球选目标（敌方英雄）
+function handleCardHeroClick(targetSide) {
+  if (gameState !== 'PLAYING' || currentTurn !== myStone || myStone <= 0
+      || myId === 'SPECTATOR' || targetSide !== 3 - myStone) return;
   if (cardPendingTarget !== null) {
-    sendActionWithTarget(cardPendingTarget, 3 - myStone, -1);
+    if (cardPendingTargetSide() !== targetSide) return;
+    const action = cardPendingTarget;
     cardPendingTarget = null;
+    sendActionWithTarget(action, targetSide, -1);
+    drawBoard();
     return;
   }
-  if (cardAttackFrom === null) return;
-  sendAttack(cardAttackFrom, -1); // -1 = 打英雄
+  if (cardAttackFrom !== null) sendAttack(cardAttackFrom, -1);
+}
+
+[1, 2].forEach(side => {
+  document.getElementById('card-board-' + side).addEventListener('click', event => handleCardMinionClick(event, side));
+  document.getElementById('card-hero-' + side).addEventListener('click', () => handleCardHeroClick(side));
 });
 
 /** 发送攻击指令：action 用 -2 标记，row=随从下标，col=目标下标 */
@@ -688,13 +940,14 @@ function sendAttack(minionIndex, targetIndex) {
 function sendEndTurn() {
   if (gameState !== 'PLAYING' || currentTurn !== myStone || myId === 'SPECTATOR') return;
   cardAttackFrom = null;
+  cardPendingTarget = null;
   send({ type: 'END_TURN' });
 }
 
 // 手牌点击 -> 按手牌下标出牌（与 RPG 技能栏同样的 action 通道）
 document.getElementById('card-hand').addEventListener('click', function (e) {
   const item = e.target.closest ? e.target.closest('.card-item') : null;
-  if (!item || item.classList.contains('disabled')) return;
+  if (!item || item.disabled || item.classList.contains('disabled')) return;
   const idx = parseInt(item.dataset.hand, 10);
   if (isNaN(idx)) return;
 
@@ -723,6 +976,34 @@ function sendActionWithTarget(actionIndex, targetSide, targetIndex) {
 // ============================================================
 // 取石子博弈面板
 // ============================================================
+function nimView(value) {
+  return diceGemRecord(value) && value.kind === 'NIM'
+    && diceGemInt(value.turn, 1, 2) && typeof value.over === 'boolean'
+    && (value.winner === null || value.winner === undefined || diceGemInt(value.winner, 1, 2))
+    && Array.isArray(value.piles) && value.piles.length === 3 && value.piles.every(pile => diceGemInt(pile, 0, 100))
+    && diceGemInt(value.total, 0, 300) && value.total === value.piles.reduce((sum, pile) => sum + pile, 0)
+    && diceGemInt(value.nimSum, 0, 1024)
+    && diceGemInt(value.lastPile, -1, 2) && diceGemInt(value.lastRemoved, 0, 100)
+    && Array.isArray(value.maxTake) && value.maxTake.length === 3
+    && value.maxTake.every((count, index) => count === value.piles[index])
+    && Array.isArray(value.players) && value.players.length === 2
+    && value.players.every(player => diceGemRecord(player) && diceGemInt(player.side, 1, 2)
+      && typeof player.name === 'string')
+    && new Set(value.players.map(player => player.side)).size === 2
+    && (value.log === undefined || (Array.isArray(value.log) && value.log.every(line => typeof line === 'string')));
+}
+function resetNimPanel(message = '等待棋局状态…') {
+  nimSelectedPile = null;
+  nimSelectionKey = '';
+  const piles = document.getElementById('nim-piles');
+  const turn = document.getElementById('nim-turn');
+  const take = document.getElementById('nim-take-btns');
+  const log = document.getElementById('nim-log');
+  if (piles) piles.innerHTML = '';
+  if (turn) turn.textContent = message;
+  if (take) take.innerHTML = '<span style="color:#555;font-size:0.72rem">正在等待服务器同步</span>';
+  if (log) log.innerHTML = '';
+}
 function renderNimPanel() {
   const pilesEl = document.getElementById('nim-piles');
   const turnEl = document.getElementById('nim-turn');
@@ -730,15 +1011,13 @@ function renderNimPanel() {
   const logEl = document.getElementById('nim-log');
   if (!pilesEl || !turnEl || !takeEl || !logEl) return;
 
-  if (!rpgView || !rpgView.piles) {
-    pilesEl.innerHTML = '';
-    turnEl.textContent = '等待开始…';
-    takeEl.innerHTML = '';
-    logEl.innerHTML = '';
-    return;
-  }
-
+  if (!nimView(rpgView)) { resetNimPanel(); return; }
   const v = rpgView;
+  const selectionKey = [roomId, myStone, actionVersion, moveSeq, v.piles.join(',')].join(':');
+  if (selectionKey !== nimSelectionKey) {
+    nimSelectedPile = null;
+    nimSelectionKey = selectionKey;
+  }
   const myTurn = gameState === 'PLAYING' && !v.over && currentTurn === myStone && myId !== 'SPECTATOR';
   const unoPending = v.unoPendingSide === myStone;
   const drawnPending = v.drawnPendingSide === myStone;
@@ -818,6 +1097,52 @@ document.getElementById('nim-take-btns').addEventListener('click', function (e) 
 // ============================================================
 // 答题对战面板
 // ============================================================
+function quizPlayerView(value) {
+  if (!diceGemRecord(value) || !diceGemInt(value.side, 1, 2) || typeof value.name !== 'string'
+      || !diceGemInt(value.score, 0, 1000000) || !diceGemInt(value.streak, 0, 100)
+      || typeof value.answered !== 'boolean') return false;
+  return value.choice === undefined || value.choice === null || diceGemInt(value.choice, 0, 3);
+}
+function quizView(value) {
+  if (!diceGemRecord(value) || value.kind !== 'QUIZ' || !diceGemInt(value.turn, 1, 2)
+      || typeof value.over !== 'boolean' || typeof value.revealed !== 'boolean'
+      || !diceGemInt(value.round, 1, 8) || !diceGemInt(value.totalRounds, 1, 8)
+      || !(value.winner === undefined || value.winner === null || diceGemInt(value.winner, 1, 2))
+      || !(value.correctIndex === undefined || value.correctIndex === null || diceGemInt(value.correctIndex, 0, 3))
+      || !Array.isArray(value.players) || value.players.length !== 2 || !value.players.every(quizPlayerView)
+      || new Set(value.players.map(player => player.side)).size !== 2
+      || (value.lastCorrect !== undefined && value.lastCorrect !== null && !diceGemInt(value.lastCorrect, 0, 3))
+      || (value.lastChoices !== undefined && (!Array.isArray(value.lastChoices) || value.lastChoices.length !== 2
+        || !value.lastChoices.every(choice => diceGemInt(choice, 0, 3))))
+      || (value.log !== undefined && (!Array.isArray(value.log) || !value.log.every(line => typeof line === 'string')))) return false;
+  if (value.question !== undefined) {
+    if (!diceGemRecord(value.question) || typeof value.question.category !== 'string'
+        || typeof value.question.text !== 'string' || value.question.text.length === 0
+        || !Array.isArray(value.question.options) || value.question.options.length !== 4
+        || !value.question.options.every(option => typeof option === 'string' && option.length > 0)) return false;
+  } else if (!value.over) return false;
+  if (value.revealed && !(diceGemInt(value.correctIndex, 0, 3) || (!value.question && value.over))) return false;
+  if (!value.revealed) {
+    if (value.correctIndex !== undefined && value.correctIndex !== null) return false;
+    const viewerSide = myId === 'SPECTATOR' ? 0 : myStone;
+    if (value.players.some(player => player.side !== viewerSide && player.choice !== undefined && player.choice !== null)) return false;
+  }
+  return true;
+}
+function resetQuizPanel(message = '等待答题状态…') {
+  const progress = document.getElementById('quiz-progress');
+  const score = document.getElementById('quiz-score');
+  const question = document.getElementById('quiz-question');
+  const options = document.getElementById('quiz-options');
+  const status = document.getElementById('quiz-status');
+  const log = document.getElementById('quiz-log');
+  if (progress) progress.textContent = message;
+  if (score) score.textContent = '';
+  if (question) question.textContent = '正在等待服务器同步';
+  if (options) options.innerHTML = '';
+  if (status) { status.textContent = '正在等待服务器同步'; status.className = 'quiz-status'; }
+  if (log) log.innerHTML = '';
+}
 function renderQuizPanel() {
   const progressEl = document.getElementById('quiz-progress');
   const scoreEl = document.getElementById('quiz-score');
@@ -825,18 +1150,8 @@ function renderQuizPanel() {
   const optsEl = document.getElementById('quiz-options');
   const statusEl = document.getElementById('quiz-status');
   const logEl = document.getElementById('quiz-log');
-  if (!progressEl || !qEl || !optsEl) return;
-
-  if (!rpgView || !rpgView.players) {
-    progressEl.textContent = '等待开始…';
-    scoreEl.textContent = '';
-    qEl.textContent = '等待出题…';
-    optsEl.innerHTML = '';
-    if (statusEl) statusEl.textContent = '';
-    if (logEl) logEl.innerHTML = '';
-    return;
-  }
-
+  if (!progressEl || !scoreEl || !qEl || !optsEl || !statusEl || !logEl) return;
+  if (!quizView(rpgView)) { resetQuizPanel(); return; }
   const v = rpgView;
   const mine = v.players.find(function (p) { return p.side === myStone; });
   const foe = v.players.find(function (p) { return p.side !== myStone; });
@@ -913,14 +1228,64 @@ function renderQuizPanel() {
 }
 
 // 骰子竞速的两个暗选窗口分别以服务端 legalActions 与 actionVersion 为准。
+function diceGemRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+function diceGemInt(value, min = Number.MIN_SAFE_INTEGER, max = Number.MAX_SAFE_INTEGER) {
+  return Number.isInteger(value) && value >= min && value <= max;
+}
+function diceGemNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+function diceRacePlayerView(value) {
+  if (!diceGemRecord(value) || !diceGemInt(value.side, 1, 8) || typeof value.name !== 'string'
+      || !diceGemNumber(value.score) || typeof value.active !== 'boolean'
+      || typeof value.answered !== 'boolean' || typeof value.shieldAvailable !== 'boolean') return false;
+  const validDice = key => value[key] === undefined || (Array.isArray(value[key])
+    && value[key].length <= 2 && value[key].every(face => diceGemInt(face, 0, 6)));
+  return validDice('dice') && validDice('lastDice')
+    && ['choice', 'decision', 'lastChoice', 'lastDecision', 'lastRoundScore', 'pendingScore', 'lastRoll', 'lastPush']
+      .every(key => value[key] === undefined || diceGemNumber(value[key]));
+}
+function diceRaceView(value) {
+  return diceGemRecord(value) && value.kind === 'DICE_RACE'
+    && (value.phase === 'CHOOSE' || value.phase === 'PRESS' || value.phase === 'OVER')
+    && diceGemInt(value.round, 1, 6) && diceGemInt(value.totalRounds, 1, 6)
+    && typeof value.over === 'boolean' && Array.isArray(value.legalActions)
+    && value.legalActions.every(action => diceGemInt(action, 0, 5))
+    && Array.isArray(value.players) && value.players.length >= 2 && value.players.length <= 8
+    && value.players.every(diceRacePlayerView)
+    && (value.log === undefined || (Array.isArray(value.log) && value.log.every(line => typeof line === 'string')));
+}
+function resetDiceRacePanel(message = '等待竞速状态…') {
+  const progress = document.getElementById('dice-progress');
+  const score = document.getElementById('dice-score');
+  const status = document.getElementById('dice-status');
+  const phases = document.getElementById('dice-phases');
+  const stakes = document.getElementById('dice-stakes');
+  const choices = document.getElementById('dice-choices');
+  const players = document.getElementById('dice-players');
+  const log = document.getElementById('dice-log');
+  if (progress) progress.textContent = message;
+  if (score) score.textContent = '';
+  if (status) status.textContent = '正在等待服务器同步';
+  if (phases) phases.innerHTML = '';
+  if (stakes) stakes.innerHTML = '';
+  if (choices) choices.innerHTML = '';
+  if (players) players.innerHTML = '';
+  if (log) log.innerHTML = '';
+}
 function renderDiceRacePanel() {
   const progress = document.getElementById('dice-progress');
   const score = document.getElementById('dice-score');
   const status = document.getElementById('dice-status');
+  const phases = document.getElementById('dice-phases');
+  const stakes = document.getElementById('dice-stakes');
   const choicesEl = document.getElementById('dice-choices');
   const playersEl = document.getElementById('dice-players');
   const logEl = document.getElementById('dice-log');
-  if (!progress || !choicesEl || !rpgView || !rpgView.players) return;
+  if (!progress || !score || !status || !phases || !stakes || !choicesEl || !playersEl || !logEl) return;
+  if (!diceRaceView(rpgView)) { resetDiceRacePanel(); return; }
   const v = rpgView;
   const pressing = v.phase === 'PRESS';
   const spectator = myId === 'SPECTATOR' || myStone <= 0;
@@ -929,11 +1294,10 @@ function renderDiceRacePanel() {
   const legal = v.legalActions || [];
   const waiting = gameState === 'PLAYING' && !v.over && !spectator && me && me.active && !me.answered;
   score.textContent = spectator ? '观战中' : me ? '你的总分 ' + me.score : '';
-  document.getElementById('dice-phases').innerHTML = '<span class="' + (!pressing && !v.over ? 'is-current' : '')
+  phases.innerHTML = '<span class="' + (!pressing && !v.over ? 'is-current' : '')
     + '">01 暗选策略</span><span aria-hidden="true">→</span><span class="' + (pressing ? 'is-current' : '') + '">02 收分 / 加掷</span>';
   const diceFaces = values => (values || []).filter(value => value > 0).map(value =>
     '<span class="dice-face' + (value === 1 ? ' is-one' : '') + '" aria-label="' + value + ' 点">' + ['','⚀','⚁','⚂','⚃','⚄','⚅'][value] + '</span>').join('');
-  const stakes = document.getElementById('dice-stakes');
   stakes.innerHTML = pressing
     ? '<div><span class="dice-caption">首骰已揭晓</span><div class="dice-faces">' + (me ? diceFaces(me.dice) : '<b>等待冒险者决定</b>') + '</div></div>'
       + '<div class="dice-pot"><span>本轮待收</span><strong>' + (me?.pendingScore ?? '—') + '<small> 分</small></strong></div>'
@@ -963,11 +1327,48 @@ function renderDiceRacePanel() {
   logEl.scrollTop = logEl.scrollHeight;
 }
 
+function gemAuctionPlayerView(value) {
+  if (!diceGemRecord(value) || !diceGemInt(value.side, 1, 8) || typeof value.name !== 'string'
+      || !diceGemNumber(value.coins) || !diceGemNumber(value.gems) || !diceGemNumber(value.baseScore)
+      || !diceGemNumber(value.bonusScore) || !diceGemNumber(value.bonusGain)
+      || typeof value.active !== 'boolean' || typeof value.answered !== 'boolean'
+      || !Array.isArray(value.collection) || value.collection.length !== 3
+      || !value.collection.every(count => diceGemInt(count, 0, 100))) return false;
+  return ['bid', 'lastBid', 'lastBonus', 'lastRecovered'].every(key => value[key] === undefined || diceGemNumber(value[key]))
+    && ['lastWon'].every(key => value[key] === undefined || typeof value[key] === 'boolean');
+}
+function gemAuctionView(value) {
+  return diceGemRecord(value) && value.kind === 'GEM_AUCTION'
+    && diceGemInt(value.round, 1, 5) && diceGemInt(value.totalRounds, 1, 5)
+    && diceGemInt(value.gemValue, 0, 100) && diceGemInt(value.color, 0, 2)
+    && typeof value.colorName === 'string' && typeof value.over === 'boolean'
+    && typeof value.revealed === 'boolean' && diceGemInt(value.lastRound, 0, 5)
+    && Array.isArray(value.legalActions) && value.legalActions.every(action => diceGemInt(action, 0, 10))
+    && Array.isArray(value.lots) && value.lots.length === 5 && value.lots.every(lot => diceGemRecord(lot)
+      && diceGemInt(lot.round, 1, 5) && diceGemInt(lot.color, 0, 2) && typeof lot.name === 'string'
+      && diceGemInt(lot.value, 0, 100))
+    && Array.isArray(value.players) && value.players.length >= 2 && value.players.length <= 8
+    && value.players.every(gemAuctionPlayerView)
+    && (value.log === undefined || (Array.isArray(value.log) && value.log.every(line => typeof line === 'string')));
+}
+function resetGemAuctionPanel(message = '等待拍卖状态…') {
+  const ids = ['gem-progress', 'gem-score', 'gem-status', 'gem-catalog', 'gem-lot', 'gem-bids', 'gem-players', 'gem-log'];
+  const progress = document.getElementById('gem-progress');
+  const status = document.getElementById('gem-status');
+  if (progress) progress.textContent = message;
+  ids.slice(1).forEach(id => { const element = document.getElementById(id); if (element) element.textContent = ''; });
+  const bids = document.getElementById('gem-bids');
+  if (bids) bids.innerHTML = '';
+  if (status) status.textContent = '正在等待服务器同步';
+}
+
 function renderGemAuctionPanel() {
   const progress = document.getElementById('gem-progress'), score = document.getElementById('gem-score');
   const status = document.getElementById('gem-status'), bidsEl = document.getElementById('gem-bids');
+  const catalogEl = document.getElementById('gem-catalog'), lotEl = document.getElementById('gem-lot');
   const playersEl = document.getElementById('gem-players'), logEl = document.getElementById('gem-log');
-  if (!progress || !bidsEl || !rpgView || !rpgView.players) return;
+  if (!progress || !score || !status || !bidsEl || !catalogEl || !lotEl || !playersEl || !logEl) return;
+  if (!gemAuctionView(rpgView)) { resetGemAuctionPanel(); return; }
   const v = rpgView, me = v.players.find(p => p.side === myStone);
   progress.textContent = '第 ' + v.round + ' / ' + v.totalRounds + ' 轮';
   const spectator = myId === 'SPECTATOR' || myStone <= 0;
@@ -975,11 +1376,11 @@ function renderGemAuctionPanel() {
   const names = ['红宝石','蓝宝石','祖母绿'], classes = ['ruby','sapphire','emerald'];
   const stone = color => '<span class="gem-stone ' + (classes[color] || 'ruby') + '" aria-hidden="true"></span>';
   score.textContent = me ? '你的预算 ' + me.coins + ' / 30 金币' : '观战中 · 出价揭晓后公开';
-  document.getElementById('gem-catalog').innerHTML = (v.lots || []).map(lot => '<li class="'
+  catalogEl.innerHTML = v.lots.map(lot => '<li class="'
     + (lot.round < v.round || v.over ? 'is-past' : lot.round === v.round ? 'is-current' : '') + '"'
     + (lot.round === v.round && !v.over ? ' aria-current="step"' : '') + '><small>第 ' + lot.round + ' 轮</small>'
     + stone(lot.color) + '<b>' + names[lot.color] + '</b><span>' + lot.value + ' 分</span></li>').join('');
-  document.getElementById('gem-lot').innerHTML = stone(v.color) + '<div><span class="gem-caption">'
+  lotEl.innerHTML = stone(v.color) + '<div><span class="gem-caption">'
     + (v.over ? '拍卖结束' : '当前拍品') + '</span><h2>' + names[v.color] + '</h2><p>基础 <b>' + v.gemValue
     + '</b> 分' + (!v.over && me ? ' · 你中标可另获 <b>+' + me.bonusGain + '</b> 组合分' : '') + '</p></div>';
   status.textContent = v.over ? '本局结束，排名已包含收藏奖励' : spectator ? '观战中 · 等待全部出价揭晓'
@@ -1000,6 +1401,62 @@ function renderGemAuctionPanel() {
   logEl.innerHTML = (v.log || []).map(line => '<div>' + escHtml(line) + '</div>').join(''); logEl.scrollTop = logEl.scrollHeight;
 }
 
+const BOMB_CAT_CARD_TYPES = new Set(['DEFUSE', 'SKIP', 'ATTACK', 'SEE_FUTURE', 'SHUFFLE', 'FAVOR', 'BOMB']);
+function bombCatCardView(value) {
+  return diceGemRecord(value) && diceGemInt(value.index, 0, 100)
+    && typeof value.type === 'string' && BOMB_CAT_CARD_TYPES.has(value.type)
+    && typeof value.label === 'string' && typeof value.playable === 'boolean';
+}
+function bombCatPlayerView(value) {
+  if (!diceGemRecord(value) || !diceGemInt(value.side, 1, 8) || typeof value.name !== 'string'
+      || !diceGemInt(value.handCount, 0, 100) || typeof value.active !== 'boolean'
+      || !diceGemInt(value.extraTurns, 0, 100)) return false;
+  return value.hand === undefined || (Array.isArray(value.hand)
+    && value.hand.length === value.handCount && value.hand.every(bombCatCardView));
+}
+function bombCatView(value) {
+  return diceGemRecord(value) && value.kind === 'BOMB_CAT'
+    && diceGemInt(value.turn, 1, 8) && typeof value.over === 'boolean'
+    && (value.winner === null || value.winner === undefined || diceGemInt(value.winner, 1, 8))
+    && typeof value.draw === 'boolean' && diceGemInt(value.deckCount, 0, 200)
+    && diceGemInt(value.discardCount, 0, 200) && diceGemInt(value.playsLeft, 0, 3)
+    && diceGemInt(value.maxPlaysPerTurn, 1, 10) && diceGemInt(value.pendingReinsertSide, 0, 8)
+    && diceGemInt(value.peekForSide, 0, 8) && Array.isArray(value.peekCards)
+    && value.peekCards.length <= 3 && value.peekCards.every(card => diceGemRecord(card)
+      && typeof card.type === 'string' && BOMB_CAT_CARD_TYPES.has(card.type) && typeof card.label === 'string')
+    && Array.isArray(value.players) && value.players.length >= 2 && value.players.length <= 8
+    && value.players.every(bombCatPlayerView)
+    && new Set(value.players.map(player => player.side)).size === value.players.length
+    && (value.log === undefined || (Array.isArray(value.log) && value.log.every(line => typeof line === 'string')))
+    && (!Array.isArray(value.players.find(player => player.side === myStone)?.hand)
+      || value.players.find(player => player.side === myStone).hand.length
+        === value.players.find(player => player.side === myStone).handCount);
+}
+function resetBombCatPanel(message = '等待开局…') {
+  const turnEl = document.getElementById('bomb-cat-turn');
+  const deckEl = document.getElementById('bomb-cat-deck-count');
+  const specialEl = document.getElementById('bomb-cat-special');
+  const playersEl = document.getElementById('bomb-cat-players');
+  const handEl = document.getElementById('bomb-cat-hand');
+  const hintEl = document.getElementById('bomb-cat-hint');
+  const drawBtn = document.getElementById('bomb-cat-draw');
+  const targetBtn = document.getElementById('bomb-cat-target');
+  const targetChoiceEl = document.getElementById('bomb-cat-target-choice');
+  const peekEl = document.getElementById('bomb-cat-peek');
+  const logEl = document.getElementById('bomb-cat-log');
+  bombCatChoice = null;
+  if (turnEl) turnEl.textContent = message;
+  if (deckEl) deckEl.textContent = '—';
+  if (specialEl) { specialEl.hidden = true; specialEl.innerHTML = ''; }
+  if (playersEl) playersEl.innerHTML = '';
+  if (handEl) handEl.innerHTML = '';
+  if (hintEl) hintEl.textContent = '正在等待服务器同步';
+  if (drawBtn) drawBtn.disabled = true;
+  if (targetBtn) { targetBtn.hidden = true; targetBtn.disabled = true; }
+  if (targetChoiceEl) { targetChoiceEl.hidden = true; targetChoiceEl.innerHTML = ''; }
+  if (peekEl) { peekEl.hidden = true; peekEl.innerHTML = ''; }
+  if (logEl) logEl.innerHTML = '';
+}
 function renderBombCatPanel() {
   const turnEl = document.getElementById('bomb-cat-turn');
   const deckEl = document.getElementById('bomb-cat-deck-count');
@@ -1012,17 +1469,10 @@ function renderBombCatPanel() {
   const targetChoiceEl = document.getElementById('bomb-cat-target-choice');
   const peekEl = document.getElementById('bomb-cat-peek');
   const logEl = document.getElementById('bomb-cat-log');
-  if (!turnEl || !playersEl || !handEl || !logEl) return;
+  if (!turnEl || !deckEl || !specialEl || !playersEl || !handEl || !hintEl || !drawBtn
+      || !targetBtn || !targetChoiceEl || !peekEl || !logEl) return;
+  if (!bombCatView(rpgView)) { resetBombCatPanel(); return; }
   const v = rpgView;
-  if (!v || !v.players) {
-    bombCatChoice = null;
-    turnEl.textContent = '等待开局…';
-    playersEl.innerHTML = '';
-    handEl.innerHTML = '';
-    logEl.innerHTML = '';
-    if (targetChoiceEl) { targetChoiceEl.hidden = true; targetChoiceEl.innerHTML = ''; }
-    return;
-  }
   const me = v.players.find(p => p.side === myStone);
   const current = v.players.find(p => p.side === v.turn);
   const myTurn = gameState === 'PLAYING' && !v.over && v.turn === myStone && myId !== 'SPECTATOR';
@@ -1140,6 +1590,70 @@ function doudizhuDisplayLabel(value) {
   return String(value);
 }
 
+function doudizhuCardView(value, index) {
+  return diceGemRecord(value) && value.index === index
+    && diceGemInt(value.value, 3, 17) && typeof value.label === 'string';
+}
+function doudizhuPlayerView(value) {
+  if (!diceGemRecord(value) || !diceGemInt(value.side, 1, 3) || typeof value.name !== 'string'
+      || !diceGemInt(value.handCount, 0, 20) || typeof value.landlord !== 'boolean'
+      || !diceGemInt(value.bid, 0, 3)) return false;
+  return value.hand === undefined || (Array.isArray(value.hand) && value.hand.length === value.handCount
+    && value.hand.every((card, index) => doudizhuCardView(card, index)));
+}
+function doudizhuView(value) {
+  if (!diceGemRecord(value) || value.kind !== 'DOUDIZHU'
+      || !diceGemInt(value.turn, 1, 3) || typeof value.over !== 'boolean'
+      || !(value.winner === null || value.winner === undefined || diceGemInt(value.winner, 0, 3))
+      || typeof value.bidding !== 'boolean' || !diceGemInt(value.landlord, 0, 3)
+      || !diceGemInt(value.highestBid, 0, 3) || !diceGemInt(value.multiplier, 1, 1000000000)
+      || !Array.isArray(value.lastPlay) || value.lastPlay.length > 20
+      || !value.lastPlay.every(card => diceGemInt(card, 3, 17))
+      || !(value.lastPlaySide === null || value.lastPlaySide === undefined || diceGemInt(value.lastPlaySide, 0, 3))
+      || !(value.lastCombo === null || value.lastCombo === undefined || typeof value.lastCombo === 'string')
+      || (value.availableBids !== undefined && (!Array.isArray(value.availableBids)
+        || !value.availableBids.every(bid => diceGemInt(bid, 1, 3))))
+      || (value.remainingByRank !== undefined && (!diceGemRecord(value.remainingByRank)
+        || !Object.values(value.remainingByRank).every(count => diceGemInt(count, 0, 8))))
+      || (value.bottom !== undefined && (!Array.isArray(value.bottom) || value.bottom.length > 3
+        || !value.bottom.every(card => diceGemInt(card, 3, 17))))
+      || !Array.isArray(value.players) || value.players.length !== 3
+      || !value.players.every(doudizhuPlayerView)
+      || new Set(value.players.map(player => player.side)).size !== 3
+      || (value.hintIndices !== undefined && (!Array.isArray(value.hintIndices)
+        || !value.hintIndices.every(index => diceGemInt(index, 0, 20))))
+      || (value.hintPass !== undefined && typeof value.hintPass !== 'boolean')
+      || (value.log !== undefined && (!Array.isArray(value.log) || !value.log.every(line => typeof line === 'string')))) return false;
+  const me = myId === 'SPECTATOR' || myStone <= 0 ? undefined : value.players.find(player => player.side === myStone);
+  const hints = Array.isArray(value.hintIndices) ? value.hintIndices : [];
+  if (myStone > 0 && myId !== 'SPECTATOR'
+      && (!me || !Array.isArray(me.hand) || hints.some(index => index >= me.hand.length))) return false;
+  return true;
+}
+function resetDoudizhuPanel(message = '等待牌桌状态…') {
+  doudizhuSelected = new Set();
+  doudizhuSelectionKey = '';
+  const ids = ['ddz-status', 'ddz-multiplier', 'ddz-bottom', 'ddz-counts', 'ddz-players',
+    'ddz-table', 'ddz-hand', 'ddz-hint', 'ddz-log'];
+  ids.forEach(id => { const element = document.getElementById(id); if (element) element.textContent = ''; });
+  const status = document.getElementById('ddz-status');
+  const multi = document.getElementById('ddz-multiplier');
+  const bottom = document.getElementById('ddz-bottom');
+  const table = document.getElementById('ddz-table');
+  const hint = document.getElementById('ddz-hint');
+  const bids = document.getElementById('ddz-bids');
+  if (status) status.textContent = message;
+  if (multi) multi.textContent = '×—';
+  if (bottom) bottom.textContent = '等待服务端同步';
+  if (table) table.innerHTML = '';
+  if (hint) hint.textContent = '正在等待服务器同步';
+  if (bids) { bids.hidden = true; bids.innerHTML = ''; }
+  ['ddz-play', 'ddz-pass', 'ddz-hint-btn'].forEach(id => {
+    const button = document.getElementById(id);
+    if (button) button.disabled = true;
+  });
+}
+
 function renderDoudizhuPanel() {
   const statusEl = document.getElementById('ddz-status');
   const multiEl = document.getElementById('ddz-multiplier');
@@ -1154,22 +1668,17 @@ function renderDoudizhuPanel() {
   const passBtn = document.getElementById('ddz-pass');
   const hintBtn = document.getElementById('ddz-hint-btn');
   const logEl = document.getElementById('ddz-log');
-  if (!statusEl || !playersEl || !handEl || !logEl) return;
+  if (!statusEl || !multiEl || !bottomEl || !playersEl || !tableEl || !handEl || !hintEl
+      || !bidsEl || !playBtn || !passBtn || !hintBtn || !logEl) return;
+  if (!doudizhuView(rpgView)) { resetDoudizhuPanel(); return; }
   const v = rpgView;
-  if (!v || !v.players) {
-    statusEl.textContent = '等待开局…';
-    playersEl.innerHTML = '';
-    tableEl.innerHTML = '';
-    handEl.innerHTML = '';
-    logEl.innerHTML = '';
-    return;
-  }
   const me = v.players.find(p => p.side === myStone);
   const current = v.players.find(p => p.side === v.turn);
   const myTurn = gameState === 'PLAYING' && !v.over && v.turn === myStone && myId !== 'SPECTATOR';
   const bidding = v.bidding === true;
   const hand = (me && me.hand) || [];
-  const selectionKey = myStone + ':' + hand.map(c => c.index).join(',');
+  const selectionKey = [roomId, myStone, actionVersion, moveSeq,
+    hand.map(card => card.index + '.' + card.value).join(',')].join(':');
   if (selectionKey !== doudizhuSelectionKey) {
     doudizhuSelected = new Set();
     doudizhuSelectionKey = selectionKey;
@@ -1359,6 +1868,36 @@ canvas.addEventListener('mousemove', function(e) {
 
 canvas.addEventListener('mouseleave', drawBoard);
 
+canvas.addEventListener('focus', function () {
+  updateBoardKeyboardStatus();
+  drawBoard();
+});
+canvas.addEventListener('blur', drawBoard);
+
+canvas.addEventListener('keydown', function (e) {
+  const m = mod();
+  if (!m.keyboardGrid || !keyboardCursor || replayMode) return;
+  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+    e.preventDefault();
+    const next = moveBoardKeyboardCursor(e.key, m);
+    if (next.row === keyboardCursor.row && next.col === keyboardCursor.col) return;
+    keyboardCursor = next;
+    drawBoard();
+    return;
+  }
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  e.preventDefault();
+  if (e.repeat || gameState !== 'PLAYING' || currentTurn !== myStone
+      || myStone <= 0 || myId === 'SPECTATOR' || replayMode) return;
+  const point = boardKeyboardPoint(keyboardCursor.row, keyboardCursor.col, m);
+  if (!point) return;
+  const rect = canvas.getBoundingClientRect();
+  tryMoveFromPixel(
+    rect.left + point.x * rect.width / canvas.width,
+    rect.top + point.y * rect.height / canvas.height
+  );
+});
+
 // Touch support for mobile — 区分点击和滑动
 let touchStartX = 0, touchStartY = 0, touchMoved = false;
 
@@ -1390,6 +1929,18 @@ canvas.addEventListener('click', function(e) {
 function tryMoveFromPixel(clientX, clientY) {
   // 非棋盘玩法不通过画布交互（面板按钮直接发行动）
   if (mod().html) return;
+  const keyboardHit = mod().keyboardGrid
+    ? mod().hitTest(
+      (clientX - canvas.getBoundingClientRect().left) * (canvas.width / canvas.getBoundingClientRect().width),
+      (clientY - canvas.getBoundingClientRect().top) * (canvas.height / canvas.getBoundingClientRect().height),
+      board
+    )
+    : null;
+  if (keyboardHit) {
+    keyboardCursor = { row: keyboardHit.row, col: keyboardHit.col };
+    updateBoardKeyboardStatus();
+    drawBoard();
+  }
   if (currentGameType === 'DARK_CHESS') {
     tryDarkChessClick(clientX, clientY);
     return;
@@ -1565,6 +2116,8 @@ function connect(url) {
   const previousSocket = ws;
   ws = socket;
   if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+  if (heartbeatTimeoutTimer) { clearTimeout(heartbeatTimeoutTimer); heartbeatTimeoutTimer = null; }
+  heartbeatAwaiting = false;
   if (previousSocket && previousSocket !== socket) previousSocket.close();
   socket.binaryType = 'arraybuffer'; // 支持接收二进制帧
 
@@ -1576,7 +2129,7 @@ function connect(url) {
     // Start heartbeat
     if (heartbeatTimer) clearInterval(heartbeatTimer);
     heartbeatTimer = setInterval(() => {
-      send({ type: 'PING' });
+      sendHeartbeat();
     }, HEARTBEAT_INTERVAL);
 
     if (mySessionId) {
@@ -1639,6 +2192,8 @@ function connect(url) {
     if (currentGameType === 'BLACKJACK') renderBlackjackPanel();
     setStatus(false, '已断开');
     if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+    if (heartbeatTimeoutTimer) { clearTimeout(heartbeatTimeoutTimer); heartbeatTimeoutTimer = null; }
+    heartbeatAwaiting = false;
 
     // 浏览器明确离线时先暂停重试，等待 online / 页面回到前台后再立即恢复；
     // 否则移动端切网会在断网期间白白耗尽退避次数。
@@ -1686,6 +2241,28 @@ function connect(url) {
     if (ws !== socket) return;
     setStatus(false, '连接失败');
   };
+}
+
+/**
+ * 应用层心跳：WebSocket 的 readyState 可能在半开连接上仍为 OPEN，
+ * 所以必须等待服务端回执，不能只依赖 onclose。
+ */
+function sendHeartbeat() {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  if (heartbeatAwaiting) {
+    setReconnectUi('连接无响应，正在重连…', false);
+    ws.close();
+    return;
+  }
+  heartbeatAwaiting = true;
+  send({ type: 'PING' });
+  if (heartbeatTimeoutTimer) clearTimeout(heartbeatTimeoutTimer);
+  heartbeatTimeoutTimer = setTimeout(() => {
+    heartbeatTimeoutTimer = null;
+    if (!heartbeatAwaiting || !ws || ws.readyState !== WebSocket.OPEN) return;
+    setReconnectUi('连接无响应，正在重连…', false);
+    ws.close();
+  }, HEARTBEAT_TIMEOUT_MS);
 }
 
 function setReconnectUi(message, showRetry) {
@@ -1805,15 +2382,35 @@ function showGame() {
 
 function refreshRooms() {
   // 优先用 HTTP API，WebSocket 作为降级
+  setRoomListMeta('正在刷新房间…', true);
   fetch('/api/rooms')
-    .then(r => r.text())
+    .then(r => {
+      if (!r.ok) throw new Error('room list request failed');
+      return r.text();
+    })
     .then(jsonStr => {
       const msg = { type: 'ROOM_LIST', data: jsonStr };
       handleRoomList(msg);
     })
     .catch(() => {
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        setRoomListMeta('暂时无法刷新 · 点击重试', false);
+        return;
+      }
+      setRoomListMeta('正在通过实时连接获取…', true);
       send({ type: 'GET_ROOMS' });
     });
+}
+
+function setRoomListMeta(text, busy) {
+  const summary = document.getElementById('room-list-summary');
+  const container = document.getElementById('room-list-container');
+  if (summary) summary.textContent = text || '';
+  if (container) container.setAttribute('aria-busy', String(!!busy));
+  ['room-list-refresh', 'room-list-refresh-inline'].forEach(id => {
+    const button = document.getElementById(id);
+    if (button) button.disabled = !!busy;
+  });
 }
 
 // ============ 运营公告（大厅横幅） ============
@@ -2349,8 +2946,15 @@ function surrender() {
   showConfirm('确定要认输吗？', function() { send({ type: 'SURRENDER' }); });
 }
 
+let confirmReturnFocus = null;
+let activeConfirmCleanup = null;
+
 function showConfirm(message, onOk) {
   var dlg = document.getElementById('confirm-dialog');
+  var wasOpen = dlg.classList.contains('show');
+  var returnFocus = wasOpen ? confirmReturnFocus : document.activeElement;
+  if (activeConfirmCleanup) activeConfirmCleanup(false);
+  confirmReturnFocus = returnFocus;
   document.getElementById('confirm-msg').textContent = message;
   var cancelBtn = document.getElementById('confirm-cancel');
   // 如果没有 onOk，说明是纯提示，只显示确定按钮
@@ -2358,15 +2962,58 @@ function showConfirm(message, onOk) {
   dlg.classList.add('show');
   var okBtn = document.getElementById('confirm-ok');
   okBtn.textContent = onOk ? '确定' : '知道了';
-  function cleanup() {
+  function cleanup(restoreFocus) {
     dlg.classList.remove('show');
     okBtn.removeEventListener('click', onOkHandler);
     cancelBtn.removeEventListener('click', onCancel);
+    if (activeConfirmCleanup === cleanup) activeConfirmCleanup = null;
+    if (restoreFocus !== false) {
+      var target = confirmReturnFocus;
+      confirmReturnFocus = null;
+      if (target && document.contains(target) && typeof target.focus === 'function') {
+        target.focus({ preventScroll: true });
+      }
+    }
   }
   function onOkHandler() { cleanup(); if (onOk) onOk(); }
   function onCancel() { cleanup(); }
+  activeConfirmCleanup = cleanup;
   okBtn.addEventListener('click', onOkHandler);
   cancelBtn.addEventListener('click', onCancel);
+  (onOk ? cancelBtn : okBtn).focus({ preventScroll: true });
+}
+
+function trapConfirmFocus(event) {
+  const modal = document.getElementById('confirm-dialog');
+  if (!modal?.classList.contains('show')) return false;
+  const ok = document.getElementById('confirm-ok');
+  const cancel = document.getElementById('confirm-cancel');
+  const cancelVisible = cancel && window.getComputedStyle(cancel).display !== 'none';
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    (cancelVisible ? cancel : ok)?.click();
+    return true;
+  }
+  if (event.key !== 'Tab') return false;
+  const focusable = [ok, cancelVisible ? cancel : null].filter(button => button && !button.disabled);
+  if (!focusable.length) {
+    event.preventDefault();
+    return true;
+  }
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  const active = document.activeElement;
+  if (event.shiftKey && (!modal.contains(active) || active === first)) {
+    event.preventDefault();
+    last.focus({ preventScroll: true });
+    return true;
+  }
+  if (!event.shiftKey && (!modal.contains(active) || active === last)) {
+    event.preventDefault();
+    first.focus({ preventScroll: true });
+    return true;
+  }
+  return false;
 }
 
 function dismissOverlay() {
@@ -2375,12 +3022,14 @@ function dismissOverlay() {
   const bar = document.getElementById('restart-bar');
   if (bar && myId !== 'SPECTATOR') bar.style.display = 'flex';
   renderRematchState();
+  document.getElementById('board-canvas')?.focus({ preventScroll: true });
 }
 
 function requestRestart() {
   if (myId === 'SPECTATOR') return;
 
   if (gameState === 'OVER') {
+    if (rematchState && rematchState.canRematch === false) return;
     if (rematchState && rematchState.readyPlayerIds && rematchState.readyPlayerIds.includes(myId)) {
       send({ type: 'CANCEL_RESTART' });
     } else {
@@ -2414,14 +3063,18 @@ function renderRematchState() {
     ? rematchState.readyPlayerIds : [];
   const waitingList = rematchState && Array.isArray(rematchState.waitingPlayerIds)
     ? rematchState.waitingPlayerIds : [];
-  const iAmReady = !!myId && readyList.includes(myId);
+  const canRematch = !rematchState || rematchState.canRematch !== false;
+  const unavailable = !canRematch;
+  const iAmReady = canRematch && !!myId && readyList.includes(myId);
   const pending = !!(rematchState && rematchState.pending);
   const humans = (rematchState && rematchState.humanPlayers) || 0;
   const waitingForOthers = !iAmReady && waitingList.length > 0 && readyList.length > 0;
 
   [gameoverBtn, barBtn].forEach(function (btn) {
     if (!btn) return;
-    btn.textContent = iAmReady ? '撤回准备' : waitingForOthers ? '接受再来一局' : '再来一局';
+    btn.disabled = unavailable;
+    btn.textContent = unavailable ? '人数不足，无法重开'
+      : iAmReady ? '撤回准备' : waitingForOthers ? '接受再来一局' : '再来一局';
     btn.setAttribute('aria-pressed', iAmReady ? 'true' : 'false');
   });
 
@@ -2430,18 +3083,24 @@ function renderRematchState() {
     const status = document.getElementById(id);
     if (!status) return;
     status.className = 'rematch-status' + (id === 'restart-rematch-status' ? ' rematch-status-bar' : '')
-      + (pending ? ' pending' : '');
+      + (pending ? ' pending' : '') + (unavailable ? ' unavailable' : '');
     status.replaceChildren();
-    if (!pending) {
+    if (!pending && !unavailable) {
       status.hidden = true;
       return;
     }
     status.hidden = false;
     const title = document.createElement('div');
     title.className = 'rematch-title';
-    title.textContent = iAmReady ? '已准备，等待其他人确认' : '有人想再来一局';
+    title.textContent = unavailable ? '无法在本房间开始新一局'
+      : iAmReady ? '已准备，等待其他人确认' : '有人想再来一局';
     const detail = document.createElement('div');
     detail.className = 'rematch-detail';
+    if (unavailable) {
+      detail.textContent = '有玩家已离开；返回大厅后可重新匹配。';
+      status.append(title, detail);
+      return;
+    }
     detail.textContent = '已准备 ' + readyList.length + '/' + humans
       + (waitingList.length ? ' · 等待 ' + waitingList.map(rematchNameOf).join('、') : '');
     const countdown = document.createElement('div');
@@ -2546,10 +3205,54 @@ function closeRules() {
   rulesReturnFocus = null;
 }
 
+/** 玩法规则是模态对话框；键盘焦点须留在弹层内，并跳过隐藏的人机入口。 */
+function trapRulesFocus(e) {
+  if (e.key !== 'Tab') return false;
+  const modal = document.getElementById('rules-modal');
+  if (!modal?.classList.contains('show')) return false;
+
+  const focusable = Array.from(modal.querySelectorAll(
+    'a[href], area[href], button, input:not([type="hidden"]), select, textarea, [tabindex]'))
+    .filter(el => el.tabIndex >= 0 && !el.disabled && !el.hidden && !el.closest('[hidden]'))
+    .filter(el => {
+      const style = window.getComputedStyle(el);
+      return style.display !== 'none' && style.visibility !== 'hidden';
+    });
+  if (!focusable.length) {
+    e.preventDefault();
+    return true;
+  }
+
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  const active = document.activeElement;
+  if (e.shiftKey && (!modal.contains(active) || active === first)) {
+    e.preventDefault();
+    last.focus({ preventScroll: true });
+    return true;
+  }
+  if (!e.shiftKey && (!modal.contains(active) || active === last)) {
+    e.preventDefault();
+    first.focus({ preventScroll: true });
+    return true;
+  }
+  return false;
+}
+
 // Esc 关闭；点遮罩关闭；移动端底部按钮仍可操作，不锁滚动。
 document.addEventListener('keydown', function (e) {
+  if (document.getElementById('replay-modal')?.open) return;
+  if (trapConfirmFocus(e)) return;
+  if (trapGameoverFocus(e)) return;
+  if (trapAchievementFocus(e)) return;
+  if (trapDmFocus(e)) return;
+  if (trapReportFocus(e)) return;
+  if (trapAccountModalFocus(e)) return;
+  if (trapAdminFocus(e)) return;
+  if (trapDifficultyFocus(e)) return;
   if (trapProfileFocus(e)) return;
   if (trapMyReportsFocus(e)) return;
+  if (trapRulesFocus(e)) return;
   if (e.key === 'Tab' && trapOnboardingFocus(e)) return;
   if (e.key === 'Escape') {
     const accountModal = document.getElementById('account-security-modal');
@@ -2574,6 +3277,18 @@ document.addEventListener('keydown', function (e) {
 });
 document.getElementById('rules-modal')?.addEventListener('click', function (e) {
   if (e.target === e.currentTarget) closeRules();
+});
+document.getElementById('achv-modal')?.addEventListener('click', function (e) {
+  if (e.target === e.currentTarget) closeAchievementWall();
+});
+document.getElementById('dm-modal')?.addEventListener('click', function (e) {
+  if (e.target === e.currentTarget) closeDm();
+});
+document.getElementById('report-modal')?.addEventListener('click', function (e) {
+  if (e.target === e.currentTarget) closeReport();
+});
+document.getElementById('admin-modal')?.addEventListener('click', function (e) {
+  if (e.target === e.currentTarget) closeAdmin();
 });
 document.getElementById('profile-modal')?.addEventListener('click', function (e) {
   if (e.target === e.currentTarget) closePlayerProfile();
@@ -2858,8 +3573,13 @@ function askSoloDifficulty(type, onConfirm) {
   let chosenDeck = 'BALANCED';
   let customDeckPayload = null;
 
-  function cleanup() {
+  function setPressed(buttons, selected) {
+    buttons.forEach(button => button.setAttribute('aria-pressed', String(button === selected)));
+  }
+
+  function cleanup(restoreFocus = true) {
     dlg.classList.remove('show');
+    document.body.classList.remove('modal-open');
     dlg.onclick = null;
     diffOpts.forEach(function (b) { b.onclick = null; b.classList.remove('selected'); });
     deckOpts.forEach(function (b) { b.onclick = null; });
@@ -2868,12 +3588,21 @@ function askSoloDifficulty(type, onConfirm) {
     if (editorEl2) editorEl2.style.display = 'none';
     const cancelEl = document.getElementById('difficulty-cancel');
     if (cancelEl) cancelEl.onclick = null;
+    if (restoreFocus) {
+      const target = difficultyReturnFocus;
+      difficultyReturnFocus = null;
+      if (target && document.contains(target) && target.getClientRects().length && typeof target.focus === 'function') {
+        target.focus({ preventScroll: true });
+      }
+    } else {
+      difficultyReturnFocus = null;
+    }
   }
 
   function finish() {
     const deck = isCard ? chosenDeck : null;
     const cards = (deck === 'CUSTOM') ? customDeckPayload : null;
-    cleanup();
+    cleanup(false);
     onConfirm(chosenDiff, deck, cards);
   }
 
@@ -2882,10 +3611,12 @@ function askSoloDifficulty(type, onConfirm) {
   // 套牌项：预组选中即开局；「自定义」展开编辑器
   deckOpts.forEach(function (b) {
     b.classList.toggle('selected', b.dataset.deck === 'BALANCED');
+    b.setAttribute('aria-pressed', String(b.dataset.deck === 'BALANCED'));
     b.onclick = function () {
       const picked = b.dataset.deck || 'BALANCED';
       if (picked === 'CUSTOM') {
         deckOpts.forEach(function (x) { x.classList.toggle('selected', x === b); });
+        setPressed(deckOpts, b);
         if (editorEl) editorEl.style.display = 'block';
         // 恢复上次保存的配比：让玩家从"上次那套"继续改，
         // 而不是每次重新点 30 下（原来直接清空，重复劳动很明显）。
@@ -2900,15 +3631,18 @@ function askSoloDifficulty(type, onConfirm) {
       }
       if (editorEl) editorEl.style.display = 'none';
       chosenDeck = picked;
+      setPressed(deckOpts, b);
       finish();
     };
   });
 
   diffOpts.forEach(function (b) {
     b.classList.toggle('selected', Number(b.dataset.diff) === 4);
+    b.setAttribute('aria-pressed', String(Number(b.dataset.diff) === 4));
     b.onclick = function () {
       chosenDiff = Number(b.dataset.diff) || 4;
       diffOpts.forEach(function (x) { x.classList.toggle('selected', x === b); });
+      setPressed(diffOpts, b);
       if (isCard) {
         // 卡牌还要选套牌，展开第二步
         if (deckSection) deckSection.style.display = 'block';
@@ -2924,7 +3658,10 @@ function askSoloDifficulty(type, onConfirm) {
   if (cancelEl) cancelEl.onclick = cleanup;
   dlg.onclick = function (e) { if (e.target === dlg) cleanup(); };
 
+  if (!dlg.classList.contains('show')) difficultyReturnFocus = document.activeElement;
   dlg.classList.add('show');
+  document.body.classList.add('modal-open');
+  dlg.querySelector('.difficulty-opt.selected')?.focus({ preventScroll: true });
 }
 
 // ============================================================
@@ -2932,6 +3669,12 @@ function askSoloDifficulty(type, onConfirm) {
 // ============================================================
 function handleMessage(msg) {
   switch (msg.type) {
+    case 'PING':
+      heartbeatAwaiting = false;
+      heartbeatAckAt = Date.now();
+      if (heartbeatTimeoutTimer) { clearTimeout(heartbeatTimeoutTimer); heartbeatTimeoutTimer = null; }
+      break;
+
     case 'ROOM_LIST':
       // 收到 ROOM_LIST 说明连接已恢复：无论此前停在登录页还是大厅，都复位重连计数
       reconnectAttempts = 0;
@@ -3180,12 +3923,47 @@ function handleRoomList(msg) {
   try {
     const list = JSON.parse(msg.data);
     // 只显示当前选中游戏类型的房间
-    const filtered = list.filter(r => !r.gameType || r.gameType === selectedGameType);
+    const filtered = (Array.isArray(list) ? list : [])
+      .filter(r => r && (!r.gameType || r.gameType === selectedGameType));
+    const waitingCount = filtered.filter(r => r.state === 'WAITING').length;
+    const playingCount = filtered.filter(r => r.state === 'PLAYING').length;
+    const finishedCount = filtered.filter(r => r.state === 'FINISHED').length;
+    const joinableCount = filtered.filter(r => r.state === 'WAITING'
+      && Number(r.playerCount || 0) < Number(r.targetPlayers || 2)).length;
+    const roomName = GameModules[selectedGameType]?.name || selectedGameType;
+    const summary = filtered.length
+      ? roomName + ' · ' + filtered.length + ' 个房间 · 可加入 ' + joinableCount
+        + (waitingCount ? ' · 等待中 ' + waitingCount : '')
+        + (playingCount ? ' · 对战中 ' + playingCount : '')
+        + (finishedCount ? ' · 已结束 ' + finishedCount : '')
+      : roomName + ' · 暂无开放房间';
+    setRoomListMeta(summary, false);
     container.innerHTML = '';
     if (filtered.length === 0) {
       const empty = document.createElement('div');
-      empty.style.cssText = 'color:var(--text-dim);grid-column:1/-1;text-align:center;padding:40px;';
-      empty.textContent = '「' + GameModules[selectedGameType].name + '」暂无房间，点击"快速开始"创建';
+      empty.className = 'room-list-empty';
+      const icon = document.createElement('div');
+      icon.className = 'room-list-empty-icon';
+      icon.setAttribute('aria-hidden', 'true');
+      icon.textContent = '♟';
+      const title = document.createElement('strong');
+      title.textContent = '还没有人公开开桌';
+      const detail = document.createElement('p');
+      detail.textContent = '你可以先开一桌，或者直接进入匹配队列。满员后会自动开始。';
+      const actions = document.createElement('div');
+      actions.className = 'room-list-empty-actions';
+      const matchButton = document.createElement('button');
+      matchButton.type = 'button';
+      matchButton.className = 'btn-match';
+      matchButton.textContent = '快速匹配';
+      matchButton.onclick = () => quickMatch();
+      const createButton = document.createElement('button');
+      createButton.type = 'button';
+      createButton.className = 'btn-outline';
+      createButton.textContent = '创建私人房';
+      createButton.onclick = () => createRoom();
+      actions.append(matchButton, createButton);
+      empty.append(icon, title, detail, actions);
       container.appendChild(empty);
       return;
     }
@@ -3200,9 +3978,11 @@ function handleRoomList(msg) {
       const stateClass = isFinished ? 'state-finished' : (isPlaying ? 'state-playing' : 'state-waiting');
       const stateText = isFinished ? '已结束' : (isPlaying ? '对战中' : '等待中');
       const gameName = GameModules[r.gameType] ? GameModules[r.gameType].name : (r.gameType || '五子棋');
+      const roster = Array.isArray(r.players) ? r.players : [];
 
       const card = document.createElement('div');
       card.className = 'room-card';
+      card.setAttribute('aria-label', gameName + ' 房间 ' + String(r.roomId || ''));
 
       const header = document.createElement('div');
       header.className = 'room-card-header';
@@ -3232,10 +4012,10 @@ function handleRoomList(msg) {
 
       const countDiv = document.createElement('div');
       countDiv.style.cssText = 'font-size:0.75rem;margin-top:4px;';
-      countDiv.textContent = gameName + ' | 人数: ' + r.playerCount + '/' + (r.targetPlayers || 2) + ' | 观众: ' + r.spectatorCount;
+      countDiv.textContent = gameName + ' | 人数: ' + Number(r.playerCount || 0) + '/' + (r.targetPlayers || 2) + ' | 观众: ' + Number(r.spectatorCount || 0);
 
       const playerDiv = document.createElement('div');
-      playerDiv.textContent = '玩家: ' + (r.players.length > 0 ? r.players.join(' vs ') : '空房间');
+      playerDiv.textContent = '玩家: ' + (roster.length > 0 ? roster.join(' vs ') : '空房间');
 
       info.appendChild(playerDiv);
       info.appendChild(countDiv);
@@ -3741,6 +4521,7 @@ function gameOverReasonText(finishReason, outcome, forfeited = false) {
 /** 离开结算态时同步收起所有结算入口，避免旧按钮停留在新等待页。 */
 function hideSettlementEntry() {
   document.getElementById('gameover-overlay').classList.remove('show');
+  document.body.classList.remove('modal-open');
   document.getElementById('restart-bar').style.display = 'none';
   // 旧局的社交关系不能跟到下一局：先让所有在途请求失效，再收起卡片。
   postgameSocialVersion++;
@@ -3757,6 +4538,43 @@ function hideSettlementEntry() {
   const barNext = document.getElementById('restart-bar-nextmatch');
   if (overlayNext) overlayNext.style.display = 'none';
   if (barNext) barNext.style.display = 'none';
+}
+
+function gameoverFocusableElements() {
+  const overlay = document.getElementById('gameover-overlay');
+  if (!overlay) return [];
+  return [...overlay.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+    .filter(element => !element.disabled && !element.hidden && element.getClientRects().length > 0);
+}
+
+function trapGameoverFocus(event) {
+  const overlay = document.getElementById('gameover-overlay');
+  if (!overlay?.classList.contains('show')) return false;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    dismissOverlay();
+    return true;
+  }
+  if (event.key !== 'Tab') return false;
+  const focusable = gameoverFocusableElements();
+  if (!focusable.length) {
+    event.preventDefault();
+    return true;
+  }
+  const first = focusable[0];
+  const last = focusable.at(-1);
+  const active = document.activeElement;
+  if (event.shiftKey && (!overlay.contains(active) || active === first)) {
+    event.preventDefault();
+    last.focus({ preventScroll: true });
+    return true;
+  }
+  if (!event.shiftKey && (!overlay.contains(active) || active === last)) {
+    event.preventDefault();
+    first.focus({ preventScroll: true });
+    return true;
+  }
+  return false;
 }
 
 function gameOverGuide(type, outcome) {
@@ -3776,6 +4594,7 @@ function handleGameOver(msg) {
   resetConnectionPresence();
   showSurrenderBtn();
   const overlay = document.getElementById('gameover-overlay');
+  if (!overlay.classList.contains('show')) gameoverReturnFocus = document.activeElement;
   const result = document.getElementById('gameover-result');
   const sub = document.getElementById('gameover-sub');
   const scores = document.getElementById('gameover-scores');
@@ -3916,6 +4735,8 @@ function handleGameOver(msg) {
   if (mod().html) drawBoard();
 
   overlay.classList.add('show');
+  document.body.classList.add('modal-open');
+  requestAnimationFrame(() => setTimeout(() => gameoverFocusableElements()[0]?.focus({ preventScroll: true }), 0));
   overlay.scrollTop = 0;
   const content = document.getElementById('gameover-content');
   if (content) content.scrollTop = 0;
@@ -4065,6 +4886,7 @@ function openPlayerProfile(code) {
     profileReturnFocus = active && active !== document.body ? active : null;
   }
   modal.classList.add('show');
+  document.body.classList.add('modal-open');
   document.getElementById('profile-name').textContent = '玩家名片';
   document.getElementById('profile-sub').textContent = '加载中…';
   document.getElementById('profile-online').hidden = true;
@@ -4091,6 +4913,7 @@ function openMyProfile() {
 function closePlayerProfile() {
   const modal = document.getElementById('profile-modal');
   if (modal) modal.classList.remove('show');
+  document.body.classList.remove('modal-open');
   profileRequest++;
   const returnFocus = profileReturnFocus;
   profileReturnFocus = null;
@@ -5024,6 +5847,8 @@ let rmTerminalInactiveSides = null; // 新版记录中的公开终局离场席�
 let rmBlackjackReplay = null;
 let rmUnoReplay = null;
 let rmHighCardReplay = null;
+let rmDiceRaceReplay = null;
+let rmReplayRounds = [];
 let rmPlayerResults = [];
 let rmGameType = 'GOMOKU';
 let rmPlayerCount = 2;
@@ -5033,6 +5858,9 @@ let rmIndex = 0;
 let rmTimer = null;
 let rmPlaying = false;
 let rmReplayEmpty = false;
+let rmLoad = null;
+let rmReturnFocus = null;
+let rmShareAttempt = 0;
 const RM_SPEED = 350;
 
 const GAME_TYPE_LABEL = {
@@ -5144,6 +5972,8 @@ let progressSnapshot = null;
 let lastQuestStatus = null;
 let lastProgress = null;
 let achievementFilter = 'all';
+let achievementReturnFocus = null;
+let playerProgressRequestId = 0;
 
 function progressDigest(p) {
   return {
@@ -5841,6 +6671,11 @@ function handleFriendEvent(msg) {
 let dmOpenId = null;
 const dmHistory = {};   // identityId -> [{me, text}]
 const dmUnread = {};    // identityId -> 未读条数（弹窗没开时累计）
+let dmReturnFocus = null;
+let reportReturnFocus = null;
+let adminReturnFocus = null;
+let gameoverReturnFocus = null;
+let difficultyReturnFocus = null;
 
 /** 从最近一次好友数据里反查展示名（申请列表里的人也能聊） */
 function friendNameOf(id) {
@@ -5852,18 +6687,59 @@ function friendNameOf(id) {
 }
 
 function openFriendChat(id) {
+  const modal = document.getElementById('dm-modal');
+  if (!modal.classList.contains('show')) dmReturnFocus = document.activeElement;
   dmOpenId = id;
   dmUnread[id] = 0;
   if (!dmHistory[id]) dmHistory[id] = [];
   document.getElementById('dm-title').textContent = '与 ' + escHtml(friendNameOf(id)) + ' 私聊';
-  document.getElementById('dm-modal').classList.add('show');
+  modal.classList.add('show');
+  document.body.classList.add('modal-open');
   renderDm();
-  setTimeout(() => { const input = document.getElementById('dm-input'); if (input) input.focus(); }, 50);
+  setTimeout(() => { const input = document.getElementById('dm-input'); if (input) input.focus({ preventScroll: true }); }, 50);
 }
 
 function closeDm() {
   dmOpenId = null;
-  document.getElementById('dm-modal').classList.remove('show');
+  const modal = document.getElementById('dm-modal');
+  modal.classList.remove('show');
+  document.body.classList.remove('modal-open');
+  const target = dmReturnFocus;
+  dmReturnFocus = null;
+  if (target && document.contains(target) && target.getClientRects().length && typeof target.focus === 'function') {
+    target.focus({ preventScroll: true });
+  }
+}
+
+function trapDmFocus(event) {
+  const modal = document.getElementById('dm-modal');
+  if (!modal?.classList.contains('show')) return false;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    closeDm();
+    return true;
+  }
+  if (event.key !== 'Tab') return false;
+  const focusable = [...modal.querySelectorAll('button, input, [tabindex]:not([tabindex="-1"])')]
+    .filter(element => !element.disabled && !element.hidden && element.getClientRects().length > 0);
+  if (!focusable.length) {
+    event.preventDefault();
+    return true;
+  }
+  const first = focusable[0];
+  const last = focusable.at(-1);
+  const active = document.activeElement;
+  if (event.shiftKey && (!modal.contains(active) || active === first)) {
+    event.preventDefault();
+    last.focus({ preventScroll: true });
+    return true;
+  }
+  if (!event.shiftKey && (!modal.contains(active) || active === last)) {
+    event.preventDefault();
+    first.focus({ preventScroll: true });
+    return true;
+  }
+  return false;
 }
 
 function renderDm() {
@@ -5915,11 +6791,92 @@ function openReport() {
     '<option value="' + escHtml(p.id) + '">' + escHtml(p.name || '玩家') + '</option>').join('');
   document.getElementById('report-detail').value = '';
   document.getElementById('report-hint').textContent = '恶意举报会被记录，请如实填写。';
-  document.getElementById('report-modal').classList.add('show');
+  const modal = document.getElementById('report-modal');
+  if (!modal.classList.contains('show')) reportReturnFocus = document.activeElement;
+  modal.classList.add('show');
+  document.body.classList.add('modal-open');
+  targetSel.focus({ preventScroll: true });
 }
 
 function closeReport() {
-  document.getElementById('report-modal').classList.remove('show');
+  const modal = document.getElementById('report-modal');
+  modal.classList.remove('show');
+  document.body.classList.remove('modal-open');
+  const target = reportReturnFocus;
+  reportReturnFocus = null;
+  if (target && document.contains(target) && target.getClientRects().length && typeof target.focus === 'function') {
+    target.focus({ preventScroll: true });
+  }
+}
+
+function trapReportFocus(event) {
+  const modal = document.getElementById('report-modal');
+  if (!modal?.classList.contains('show')) return false;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    closeReport();
+    return true;
+  }
+  if (event.key !== 'Tab') return false;
+  const focusable = [...modal.querySelectorAll('button, select, textarea, input, [tabindex]:not([tabindex="-1"])')]
+    .filter(element => !element.disabled && !element.hidden && element.getClientRects().length > 0);
+  if (!focusable.length) {
+    event.preventDefault();
+    return true;
+  }
+  const first = focusable[0];
+  const last = focusable.at(-1);
+  const active = document.activeElement;
+  if (event.shiftKey && (!modal.contains(active) || active === first)) {
+    event.preventDefault();
+    last.focus({ preventScroll: true });
+    return true;
+  }
+  if (!event.shiftKey && (!modal.contains(active) || active === last)) {
+    event.preventDefault();
+    first.focus({ preventScroll: true });
+    return true;
+  }
+  return false;
+}
+
+function trapAccountModalFocus(event) {
+  const modal = [...document.querySelectorAll('.account-security-modal.show')].at(-1);
+  if (!modal) return false;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    if (modal.id === 'account-security-modal' && !document.getElementById('recovery-rotate-panel')?.hidden) {
+      cancelRecoveryRotation();
+    } else if (modal.id === 'account-security-modal') {
+      closeAccountSecurity();
+    } else if (modal.id === 'account-recovery-modal') {
+      closePasswordRecovery();
+    } else {
+      closeRecoveryCode();
+    }
+    return true;
+  }
+  if (event.key !== 'Tab') return false;
+  const focusable = [...modal.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+    .filter(element => !element.disabled && !element.hidden && !element.closest('[hidden]') && element.getClientRects().length > 0);
+  if (!focusable.length) {
+    event.preventDefault();
+    return true;
+  }
+  const first = focusable[0];
+  const last = focusable.at(-1);
+  const active = document.activeElement;
+  if (event.shiftKey && (!modal.contains(active) || active === first)) {
+    event.preventDefault();
+    last.focus({ preventScroll: true });
+    return true;
+  }
+  if (!event.shiftKey && (!modal.contains(active) || active === last)) {
+    event.preventDefault();
+    first.focus({ preventScroll: true });
+    return true;
+  }
+  return false;
 }
 
 function submitReport() {
@@ -6096,12 +7053,85 @@ if (new URLSearchParams(location.search).get('admin') === '1') {
 
 function openAdmin() {
   if (!adminToken) { setStatusMsg('未提供管理令牌', 'error'); return; }
-  document.getElementById('admin-modal').classList.add('show');
+  const modal = document.getElementById('admin-modal');
+  if (!modal.classList.contains('show')) adminReturnFocus = document.activeElement;
+  modal.classList.add('show');
+  document.body.classList.add('modal-open');
+  document.getElementById('admin-close')?.focus({ preventScroll: true });
   loadAdmin();
 }
 
 function closeAdmin() {
-  document.getElementById('admin-modal').classList.remove('show');
+  const modal = document.getElementById('admin-modal');
+  modal.classList.remove('show');
+  document.body.classList.remove('modal-open');
+  const target = adminReturnFocus;
+  adminReturnFocus = null;
+  if (target && document.contains(target) && target.getClientRects().length && typeof target.focus === 'function') {
+    target.focus({ preventScroll: true });
+  }
+}
+
+function trapAdminFocus(event) {
+  const modal = document.getElementById('admin-modal');
+  if (!modal?.classList.contains('show')) return false;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    closeAdmin();
+    return true;
+  }
+  if (event.key !== 'Tab') return false;
+  const focusable = [...modal.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+    .filter(element => !element.disabled && !element.hidden && !element.closest('[hidden]') && element.getClientRects().length > 0);
+  if (!focusable.length) {
+    event.preventDefault();
+    return true;
+  }
+  const first = focusable[0];
+  const last = focusable.at(-1);
+  const active = document.activeElement;
+  if (event.shiftKey && (!modal.contains(active) || active === first)) {
+    event.preventDefault();
+    last.focus({ preventScroll: true });
+    return true;
+  }
+  if (!event.shiftKey && (!modal.contains(active) || active === last)) {
+    event.preventDefault();
+    first.focus({ preventScroll: true });
+    return true;
+  }
+  return false;
+}
+
+function trapDifficultyFocus(event) {
+  const modal = document.getElementById('difficulty-dialog');
+  if (!modal?.classList.contains('show')) return false;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    document.getElementById('difficulty-cancel')?.click();
+    return true;
+  }
+  if (event.key !== 'Tab') return false;
+  const focusable = [...modal.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+    .filter(element => !element.disabled && !element.hidden && !element.closest('[hidden]') && element.getClientRects().length > 0);
+  if (!focusable.length) {
+    event.preventDefault();
+    return true;
+  }
+  const first = focusable[0];
+  const last = focusable.at(-1);
+  const active = document.activeElement;
+  if (event.shiftKey && (!modal.contains(active) || active === first)) {
+    event.preventDefault();
+    last.focus({ preventScroll: true });
+    return true;
+  }
+  if (!event.shiftKey && (!modal.contains(active) || active === last)) {
+    event.preventDefault();
+    first.focus({ preventScroll: true });
+    return true;
+  }
+  return false;
 }
 
 function adminFetch(path, options) {
@@ -6569,10 +7599,13 @@ function adminDeleteEvent(id) {
 
 function loadPlayerProgress() {
   const grid = document.getElementById('achievement-grid');
-  if (!grid || !guestToken) return Promise.resolve();
-  return fetch('/api/me/progress', { headers: { Authorization: 'Bearer ' + guestToken } })
+  const tokenAtRequest = guestToken;
+  if (!grid || !tokenAtRequest) return Promise.resolve(null);
+  const requestId = ++playerProgressRequestId;
+  return fetch('/api/me/progress', { headers: { Authorization: 'Bearer ' + tokenAtRequest } })
     .then(r => r.ok ? r.json() : Promise.reject(new Error('unauthorized')))
     .then(p => {
+      if (requestId !== playerProgressRequestId || tokenAtRequest !== guestToken) return null;
       progressSnapshot = progressDigest(p);
       lastProgress = p;
       const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
@@ -6591,21 +7624,67 @@ function loadPlayerProgress() {
       ).join('');
       const wall = document.getElementById('achv-modal');
       if (wall && wall.classList.contains('show')) renderAchievementWall();
+      return p;
     })
-    .catch(() => {});
+    .catch(() => null);
 }
 
 function openAchievementWall() {
   const modal = document.getElementById('achv-modal');
   if (!modal) return;
+  if (!modal.classList.contains('show')) achievementReturnFocus = document.activeElement;
   modal.classList.add('show');
+  document.body.classList.add('modal-open');
   renderAchievementWall();
   if (guestToken) loadPlayerProgress();
+  document.getElementById('achv-close')?.focus({ preventScroll: true });
 }
 
 function closeAchievementWall() {
   const modal = document.getElementById('achv-modal');
-  if (modal) modal.classList.remove('show');
+  if (!modal || !modal.classList.contains('show')) return;
+  modal.classList.remove('show');
+  document.body.classList.remove('modal-open');
+  const target = achievementReturnFocus;
+  achievementReturnFocus = null;
+  if (target && document.contains(target) && target.getClientRects().length
+      && typeof target.focus === 'function') target.focus({ preventScroll: true });
+}
+
+function trapAchievementFocus(event) {
+  const modal = document.getElementById('achv-modal');
+  if (!modal?.classList.contains('show')) return false;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    closeAchievementWall();
+    return true;
+  }
+  if (event.key !== 'Tab') return false;
+  const focusable = Array.from(modal.querySelectorAll(
+    'a[href], button, input:not([type="hidden"]), select, textarea, [tabindex]'))
+    .filter(element => element.tabIndex >= 0 && !element.disabled && !element.hidden && !element.closest('[hidden]'))
+    .filter(element => {
+      const style = window.getComputedStyle(element);
+      return style.display !== 'none' && style.visibility !== 'hidden';
+    });
+  if (!focusable.length) {
+    event.preventDefault();
+    return true;
+  }
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  const active = document.activeElement;
+  if (event.shiftKey && (!modal.contains(active) || active === first)) {
+    event.preventDefault();
+    last.focus({ preventScroll: true });
+    return true;
+  }
+  if (!event.shiftKey && (!modal.contains(active) || active === last)) {
+    event.preventDefault();
+    first.focus({ preventScroll: true });
+    return true;
+  }
+  return false;
 }
 
 function setAchievementFilter(filter) {
@@ -6654,13 +7733,39 @@ function renderAchievementWall() {
 }
 
 /** 打开某局的独立复盘（拉详情棋谱，不影响当前对局棋盘） */
-function openRecordReplay(id, gameType) {
-  fetch('/api/games/' + encodeURIComponent(id))
+function openRecordReplay(id, gameType, frame = null, opener = document.activeElement) {
+  const modal = document.getElementById('replay-modal');
+  const title = document.getElementById('rm-title');
+  const sub = document.getElementById('rm-sub');
+  const content = document.getElementById('rm-content');
+  const share = document.getElementById('rm-share');
+  if (!modal.open) rmReturnFocus = opener;
+  rmLoad?.controller.abort();
+  const request = { id, gameType, frame, controller: new AbortController() };
+  rmLoad = request;
+  stopRecordReplayPlayback();
+  resetRecordReplayShare();
+  rmShareId = null;
+  if (share) share.style.display = 'none';
+  if (title) title.textContent = '对局复盘';
+  if (sub) sub.textContent = '';
+  if (content) content.hidden = true;
+  setRecordReplayFeedback('正在加载对局记录…');
+  modal.classList.add('show');
+  if (!modal.open) modal.showModal();
+  document.getElementById('rm-close')?.focus({ preventScroll: true });
+  const signal = AbortSignal.any([request.controller.signal, AbortSignal.timeout(12000)]);
+  return fetch('/api/games/' + encodeURIComponent(id), { signal })
     .then(r => {
-      if (!r.ok) throw new Error('not found');
+      if (r.status === 404 || r.status === 410) {
+        if (rmLoad === request) setRecordReplayFeedback('找不到该对局记录，可能已过期。请核对分享链接。');
+        return undefined;
+      }
+      if (!r.ok) throw new Error('archive request failed');
       return r.json();
     })
     .then(rec => {
+      if (rmLoad !== request || !modal.open || rec === undefined) return;
       const storedHistory = rec.moveHistory;
       const completeEmpty = Array.isArray(storedHistory)
         && storedHistory.length === 0 && Number.isSafeInteger(rec.moveCount) && rec.moveCount === 0;
@@ -6668,7 +7773,7 @@ function openRecordReplay(id, gameType) {
       // the first move). Missing, null, malformed, or truncated histories remain
       // unavailable so the UI does not pretend that a partial archive is complete.
       if (!Array.isArray(storedHistory) || (storedHistory.length === 0 && !completeEmpty)) {
-        alert('该局棋谱未存档（手数过多或已过期）');
+        setRecordReplayFeedback('该局棋谱未存档，无法回放。');
         return;
       }
       rmMoves = storedHistory;
@@ -6677,15 +7782,17 @@ function openRecordReplay(id, gameType) {
       rmBlackjackReplay = rec.blackjackReplay || null;
       rmUnoReplay = rec.unoReplay || null;
       rmHighCardReplay = rec.highCardReplay || null;
-      rmPlayerResults = Array.isArray(rec.participants) ? rec.participants.map(p => p?.result || '') : [];
+      rmDiceRaceReplay = Array.isArray(rec.diceRaceReplay?.rounds) ? rec.diceRaceReplay : null;
       rmGameType = rec.gameType || gameType || 'GOMOKU';
+      rmReplayRounds = recordReplayRounds();
       rmPlayerCount = rec.participants?.length || 2;
-      rmPlayerNames = Array.from({ length: rmPlayerCount }, (_, index) => {
+      const seats = Array.from({ length: rmPlayerCount }, (_, index) => {
         const side = index + 1;
         const participants = rec.participants || [];
-        const player = participants.find(item => Number(item?.stone) === side) || participants[side - 1];
-        return String(player?.name || '');
+        return participants.find(item => Number(item?.stone) === side) || participants[side - 1];
       });
+      rmPlayerResults = seats.map(player => player?.result || '');
+      rmPlayerNames = seats.map(player => String(player?.name || ''));
       rmTerminalInactiveSides = Array.isArray(rec.terminalInactiveSides)
         ? [...new Set(rec.terminalInactiveSides.filter(side => Number.isInteger(side) && side > 0 && side <= rmPlayerCount))]
         : null;
@@ -6696,8 +7803,6 @@ function openRecordReplay(id, gameType) {
       rmReplayEmpty = completeEmpty;
 
       // 标题与副标题
-      const title = document.getElementById('rm-title');
-      const sub = document.getElementById('rm-sub');
       if (title) title.textContent = gameTypeLabel(rmGameType) + ' 复盘';
       if (sub) {
         const ps = rec.participants || [];
@@ -6723,9 +7828,7 @@ function openRecordReplay(id, gameType) {
       const mc = window.GameModules[rmGameType];
       const cvs = document.getElementById('rm-canvas');
       const isHtmlModule = !!(mc && mc.html);
-      const isBattleship = rmGameType === 'BATTLESHIP';
-      const isBlackjack = rmGameType === 'BLACKJACK';
-      configureRecordReplayPresentation(isHtmlModule, isBattleship, isBlackjack, rmGameType === 'DOUDIZHU', rmGameType === 'UNO', rmGameType === 'HIGH_CARD' && !!rmHighCardReplay, completeEmpty);
+      configureRecordReplayPresentation(isHtmlModule, completeEmpty);
       if (mc && cvs && !isHtmlModule) {
         const w = mc.canvasWidth ? mc.canvasWidth() : (mc.canvasSize ? mc.canvasSize() : 0);
         const h = mc.canvasHeight ? mc.canvasHeight() : (mc.canvasSize ? mc.canvasSize() : 0);
@@ -6735,7 +7838,8 @@ function openRecordReplay(id, gameType) {
 
       // 文字战报没有盘面可看，从 0 手开始等于打开一个空面板。
       // 所以非棋盘玩法直接停在最后一手（看完整战报），用户可以往回拖。
-      rmIndex = isHtmlModule ? rmMoves.length : 0;
+      rmIndex = Number.isSafeInteger(frame) && frame >= 0
+        ? Math.min(frame, rmMoves.length) : isHtmlModule ? rmMoves.length : 0;
       stopRecordReplayPlayback();
       document.querySelectorAll('.replay-modal-ctrl button, .replay-modal-ctrl input').forEach(control => {
         control.disabled = completeEmpty;
@@ -6749,34 +7853,76 @@ function openRecordReplay(id, gameType) {
       const stepText = document.getElementById('rm-step-text');
       if (stepText) stepText.textContent = rmIndex + '/' + rmMoves.length;
 
-      document.getElementById('replay-modal').classList.add('show');
+      if (content) content.hidden = false;
       rmDraw();
+      setRecordReplayFeedback('');
+      rmLoad = null;
     })
-    .catch(() => alert('对局记录加载失败'));
+    .catch(() => {
+      if (rmLoad !== request || !modal.open) return;
+      if (content) content.hidden = true;
+      if (share) share.style.display = 'none';
+      rmShareId = null;
+      setRecordReplayFeedback('暂时无法加载对局记录，请重试。', true);
+    });
 }
 
-function configureRecordReplayPresentation(isHtmlModule, isBattleship, isBlackjack, isDoudizhu, isUno, isHighCard, completeEmpty) {
+function setRecordReplayFeedback(message, canRetry = false) {
+  const panel = document.getElementById('rm-feedback');
+  const status = document.getElementById('rm-message');
+  const retry = document.getElementById('rm-retry');
+  if (panel) panel.hidden = !message;
+  if (status) status.textContent = message;
+  if (retry) retry.hidden = !canRetry;
+}
+
+function retryRecordReplay() {
+  if (rmLoad) return openRecordReplay(rmLoad.id, rmLoad.gameType, rmLoad.frame);
+}
+
+function parseRecordReplayFrame(value) {
+  if (typeof value !== 'string' || !/^\d+$/.test(value)) return null;
+  const frame = Number(value);
+  return Number.isSafeInteger(frame) ? frame : null;
+}
+
+function recordReplayRounds() {
+  const dice = rmGameType === 'DICE_RACE' && rmDiceRaceReplay;
+  if (!dice && rmGameType !== 'GEM_AUCTION') return [];
+  const rounds = [];
+  for (const [index, move] of rmMoves.entries()) {
+    if (!Array.isArray(move) || move.length < (dice ? 8 : 10)) return [];
+    const number = move[dice ? 4 : 5];
+    if (number === rounds.length + 1) rounds.push({ number, start: index, end: index + 1 });
+    if (number !== rounds.length || number < 1 || number > (dice ? 6 : 5)) return [];
+    rounds[number - 1].end = index + 1;
+  }
+  return rounds;
+}
+
+function configureRecordReplayPresentation(isHtmlModule, completeEmpty) {
   const cvs = document.getElementById('rm-canvas');
   const rpgLogEl = document.getElementById('rm-rpg-log');
-  const battleshipReplayEl = document.getElementById('rm-battleship-replay');
-  const blackjackReplayEl = document.getElementById('rm-blackjack-replay');
-  const doudizhuReplayEl = document.getElementById('rm-doudizhu-replay');
-  const unoReplayEl = document.getElementById('rm-uno-replay');
-  const highCardReplayEl = document.getElementById('rm-high-card-replay');
   const replayBox = document.querySelector?.('.replay-modal-box');
+  const panels = {
+    battleship: rmGameType === 'BATTLESHIP', blackjack: rmGameType === 'BLACKJACK',
+    doudizhu: rmGameType === 'DOUDIZHU', uno: rmGameType === 'UNO',
+    'high-card': rmGameType === 'HIGH_CARD' && !!rmHighCardReplay,
+    'dice-race': rmGameType === 'DICE_RACE' && !!rmDiceRaceReplay,
+    'gem-auction': rmGameType === 'GEM_AUCTION' && rmReplayRounds.length > 0
+  };
   if (cvs) cvs.style.display = isHtmlModule ? 'none' : '';
-  if (rpgLogEl) rpgLogEl.style.display = isHtmlModule && !completeEmpty && !isBattleship && !isBlackjack && !isDoudizhu && !isUno && !isHighCard ? 'block' : 'none';
-  if (battleshipReplayEl) battleshipReplayEl.style.display = isBattleship ? 'flex' : 'none';
-  if (blackjackReplayEl) blackjackReplayEl.style.display = isBlackjack ? 'flex' : 'none';
-  if (doudizhuReplayEl) doudizhuReplayEl.style.display = isDoudizhu ? 'flex' : 'none';
-  if (unoReplayEl) unoReplayEl.style.display = isUno ? 'flex' : 'none';
-  if (highCardReplayEl) highCardReplayEl.style.display = isHighCard ? 'flex' : 'none';
-  if (replayBox) {
-    replayBox.classList.toggle('is-battleship-replay', isBattleship);
-    replayBox.classList.toggle('is-blackjack-replay', isBlackjack);
-    replayBox.classList.toggle('is-doudizhu-replay', isDoudizhu);
-    replayBox.classList.toggle('is-uno-replay', isUno);
-    replayBox.classList.toggle('is-high-card-replay', isHighCard);
+  if (rpgLogEl) rpgLogEl.style.display = isHtmlModule && !completeEmpty && !Object.values(panels).some(Boolean) ? 'block' : 'none';
+  for (const [name, active] of Object.entries(panels)) {
+    const panel = document.getElementById('rm-' + name + '-replay');
+    if (panel) panel.style.display = active ? 'flex' : 'none';
+    replayBox?.classList.toggle('is-' + name + '-replay', active);
+  }
+  const nav = document.getElementById('rm-round-nav');
+  if (nav) {
+    nav.hidden = !rmReplayRounds.length;
+    nav.innerHTML = rmReplayRounds.map(({number, end}) => '<button type="button" aria-label="跳至第 '
+      + number + ' 轮末" onclick="rmSeek(' + end + ')">' + number + ' 轮</button>').join('');
   }
 }
 
@@ -6792,25 +7938,57 @@ function stopRecordReplayPlayback() {
 
 function closeRecordReplay() {
   stopRecordReplayPlayback();
-  document.getElementById('replay-modal').classList.remove('show');
+  rmLoad?.controller.abort();
+  rmLoad = null;
+  resetRecordReplayShare();
+  const modal = document.getElementById('replay-modal');
+  modal.classList.remove('show');
+  if (modal.open) modal.close();
   rmShareId = null;
   rmReplayEmpty = false;
   const shareBtn = document.getElementById('rm-share');
   if (shareBtn) shareBtn.style.display = 'none';
+  const fallback = document.getElementById('recent-games-list');
+  const target = rmReturnFocus !== document.body && rmReturnFocus?.getClientRects?.().length ? rmReturnFocus
+    : fallback?.getClientRects?.().length ? fallback : document.getElementById('join-button');
+  rmReturnFocus = null;
+  target?.focus?.({ preventScroll: true });
 }
 
-/** 分享复盘链接：任何拿到链接的人都能打开这局回放（记录为公开只读） */
-function copyReplayShare() {
+function resetRecordReplayShare() {
+  rmShareAttempt++;
+  const panel = document.getElementById('rm-share-panel');
+  const input = document.getElementById('rm-share-url');
+  if (panel) panel.hidden = true;
+  if (input) { input.hidden = true; input.value = ''; }
+}
+
+async function copyReplayShare() {
   if (!rmShareId) return;
-  const url = location.origin + location.pathname + '?replay=' + encodeURIComponent(rmShareId);
-  const text = '来看这局的复盘：' + url;
-  const done = function () { setStatusMsg('复盘链接已复制，发给朋友即可', 'waiting'); };
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text); done(); });
-  } else {
-    fallbackCopy(text);
-    done();
-  }
+  const attempt = ++rmShareAttempt;
+  const frame = rmIndex;
+  const url = new URL(location.pathname, location.origin);
+  url.searchParams.set('replay', rmShareId);
+  url.searchParams.set('frame', frame);
+  let copied = false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(url.href);
+      copied = true;
+    }
+  } catch (_) {}
+  if (attempt !== rmShareAttempt) return;
+  if (!copied) copied = fallbackCopy(url.href);
+  const panel = document.getElementById('rm-share-panel');
+  const status = document.getElementById('rm-share-status');
+  const input = document.getElementById('rm-share-url');
+  if (panel) panel.hidden = false;
+  if (status) status.textContent = copied ? '已复制第 ' + frame + ' 步的复盘链接。'
+    : '无法自动复制，请手动复制第 ' + frame + ' 步的链接。';
+  if (!input) return;
+  input.value = url.href;
+  input.hidden = copied;
+  if (!copied) { input.focus({ preventScroll: true }); input.select(); }
 }
 
 /** 把各玩法的历史编码翻译成可读行动（新玩法不再显示「行动 0」） */
@@ -6858,6 +8036,7 @@ function replayActionText(type, mv) {
   if (type === 'HIGH_CARD') return mv[1] === -2 ? '暗选（第 ' + mv[2] + ' 轮）' : mv[1] < 0 ? '退出本局'
     : '暗选 ' + mv[1] + (mv[3] === 1 ? ' ×2 = ' + mv[1] * 2 + '（王牌）' : '') + '（第 ' + mv[2] + ' 轮）';
   if (type === 'DICE_RACE') {
+    if (mv[1] === -2) return '已提交隐藏行动' + (mv[4] ? '（第 ' + mv[4] + ' 轮）' : '');
     const names = ['稳健', '冒险', '追击', '收分', '加掷', '护盾加掷'];
     const choice = names[mv[1]] || ('策略 ' + mv[1]);
     const roll = mv.length >= 8 ? mv[1] >= 4 ? ' · 掷出 ' + mv[7] + (mv[7] === 1 ? mv[1] === 5 ? '，护盾保分' : '，本轮爆掉' : '')
@@ -6867,6 +8046,7 @@ function replayActionText(type, mv) {
       + (pending ? '，等待收分/加掷决定' : '，本轮 +' + (mv[2] || 0)) + '（总分 ' + (mv[3] || 0) + '）';
   }
   if (type === 'GEM_AUCTION') {
+    if (mv[1] === -2) return '已提交隐藏出价（' + (mv[5] ? '第 ' + mv[5] + ' 轮，' : '') + '未揭晓）';
     if (mv.length >= 10) {
       const color = ['红宝石','蓝宝石','祖母绿'][mv[6]] || '宝石';
       return '第 ' + mv[5] + ' 轮 · ' + color + ' · ' + (mv[1] === 0 ? '弃拍，回收 ' + mv[9] + ' 金币'
@@ -7367,6 +8547,178 @@ function drawUnoRecordReplay() {
   }
 }
 
+function drawGemAuctionRecordReplay() {
+  const lot = document.getElementById('rm-ga-lot');
+  const seats = document.getElementById('rm-ga-seats');
+  const log = document.getElementById('rm-ga-log');
+  const colors = ['红宝石', '蓝宝石', '祖母绿'];
+  const current = rmReplayRounds.find(round => rmIndex <= round.end);
+  const color = rmMoves[current.start][6];
+  const players = rmPlayerNames.map(name => ({ name, coins: 30, score: 0, collection: [0, 0, 0] }));
+  const lines = [];
+  const terminal = rmIndex === rmMoves.length;
+  let revealed = 0, winners = 0;
+  for (const round of rmReplayRounds) {
+    if (round.start >= rmIndex) break;
+    for (let index = round.start; index < Math.min(round.end, rmIndex); index++) {
+      const move = rmMoves[index];
+      const player = players[move[0] - 1];
+      if (!player) continue;
+      const visible = rmIndex >= round.end && move[1] >= 0;
+      if (visible) {
+        player.coins = move[3];
+        player.score = move[4];
+        if (move[7] > 0) player.collection[move[6]]++;
+      }
+      if (current === round) {
+        player.bid = visible ? move : null;
+        if (visible) revealed++;
+        if (visible && move[7] > 0) winners++;
+      }
+      const action = replayActionText('GEM_AUCTION', visible ? move : [move[0], -2, 0, 0, 0, round.number]);
+      lines.push('<div>' + (index + 1) + '. ' + escHtml(player.name) + ' · ' + escHtml(action) + '</div>');
+    }
+  }
+  const phase = !revealed ? terminal ? '未揭晓' : '暗投中' : winners > 1 ? winners + ' 人并列中标' : winners ? '已揭标' : '流拍';
+  if (lot) {
+    lot.setAttribute('data-color', color);
+    lot.innerHTML = '<span>第 ' + current.number + ' 轮</span><strong>' + (colors[color] || '宝石')
+      + '</strong><span>' + (terminal ? '终局 · ' : '') + phase + '</span>';
+  }
+  if (seats) seats.innerHTML = players.map((player, index) => {
+    const move = player.bid;
+    const won = move?.[7] > 0;
+    const bid = move === undefined ? '未出价' : !move ? (revealed || terminal ? '出价已取消' : '已暗投')
+      : move[1] === 0 ? '弃拍 · 回收 ' + move[9] + ' 金币'
+        : '出价 ' + move[1] + (won ? ' · 中标 +' + move[7] + (move[8] ? ' · 组合 +' + move[8] : '') : ' · 未中标');
+    const collection = player.collection.map((count, colorIndex) => '<span data-color="' + colorIndex + '" aria-label="'
+      + colors[colorIndex] + ' ' + count + ' 枚">' + count + '</span>').join('');
+    return '<article' + (won ? ' class="is-winner"' : '') + '><strong>' + escHtml(player.name || ('玩家 ' + (index + 1)))
+      + '</strong><b>' + Number(player.score) + ' 分</b><div>' + escHtml(bid) + '</div><div class="rm-ga-purse">'
+      + collection + '<small>余 ' + Number(player.coins) + ' 金币</small></div></article>';
+  }).join('');
+  if (log) {
+    log.innerHTML = lines.join('') || '<div>所有玩家提交出价后，整轮一起揭标。</div>';
+    log.scrollTop = log.scrollHeight;
+  }
+}
+
+function drawDiceRaceRecordReplay() {
+  const root = rmDiceRaceReplay;
+  const status = document.getElementById('rm-dr-status');
+  const playersEl = document.getElementById('rm-dr-players');
+  const roundLabel = document.getElementById('rm-dr-round-label');
+  const roundsEl = document.getElementById('rm-dr-rounds');
+  const logEl = document.getElementById('rm-dr-log');
+  const rounds = root.rounds.filter(Boolean);
+  const count = rmPlayerCount;
+  const scoreStates = Array.from({ length: count }, (_, index) => ({
+    side: index + 1, active: true, totalScore: 0, streak: 0, shieldAvailable: true
+  }));
+  let completed = 0, currentRound = null, phase = 'READY', phasePlayers = [];
+  for (const round of rounds) {
+    const revealedAt = Number(round.revealedAtMoveCount);
+    const settledAt = Number(round.settledAtMoveCount);
+    if (Number.isInteger(settledAt) && settledAt >= 0 && rmIndex >= settledAt) {
+      completed++;
+      currentRound = round;
+      phase = 'SETTLED';
+      phasePlayers = round.settledPlayers || [];
+      phasePlayers.forEach(seat => {
+        const side = Number(seat?.side);
+        if (side >= 1 && side <= count) scoreStates[side - 1] = { ...scoreStates[side - 1], ...seat };
+      });
+      continue;
+    }
+    if (Number.isInteger(revealedAt) && revealedAt >= 0 && rmIndex >= revealedAt) {
+      currentRound = round;
+      phase = 'PRESS';
+      phasePlayers = round.revealedPlayers || [];
+      phasePlayers.forEach(seat => {
+        const side = Number(seat?.side);
+        if (side >= 1 && side <= count) scoreStates[side - 1] = { ...scoreStates[side - 1], ...seat };
+      });
+    }
+    break;
+  }
+  const terminal = rmIndex === rmMoves.length;
+  const terminalBySide = new Map();
+  if (terminal && Array.isArray(root.terminalPlayers)) {
+    root.terminalPlayers.forEach(seat => {
+      const side = Number(seat?.side);
+      if (side >= 1 && side <= count) {
+        scoreStates[side - 1] = { ...scoreStates[side - 1], ...seat };
+        terminalBySide.set(side, seat);
+      }
+    });
+  }
+  const lastSide = Number(rmMoves[rmIndex - 1]?.[0]) || 0;
+  const submittedRound = Number(rmMoves[rmIndex - 1]?.[4]) || 1;
+  const pendingStrategy = phase !== 'PRESS' && submittedRound > Number(currentRound?.round || 0);
+  const unfinishedTerminal = terminal && currentRound && phase === 'PRESS';
+  if (status) status.textContent = terminal
+    ? unfinishedTerminal ? '终局 · 第 ' + currentRound.round + ' 轮已揭晓骰点，但未结算'
+      : '终局 · 已结算 ' + completed + (rounds.length ? ' / ' + rounds.length : '') + ' 轮' + (pendingStrategy && rmIndex > 0 ? ' · 第 ' + submittedRound + ' 轮策略未揭晓' : '')
+    : phase === 'PRESS' ? '第 ' + currentRound.round + ' 轮 · 骰点已揭晓，等待收分 / 加掷决定'
+      : pendingStrategy ? '第 ' + submittedRound + ' 轮 · 策略暗选中'
+      : phase === 'SETTLED' ? '第 ' + currentRound.round + ' 轮 · 结算已公开'
+        : '第 ' + (rounds[completed]?.round || 1) + ' 轮 · 策略暗选中';
+  if (roundLabel) roundLabel.textContent = currentRound
+    ? '第 ' + currentRound.round + ' 轮 · ' + (phase === 'PRESS' ? '骰点揭晓' : '得分结算')
+    : '策略尚未揭晓';
+  const choiceNames = ['稳健', '冒险', '追击'];
+  const decisionNames = { 3: '收分', 4: '加掷', 5: '护盾加掷' };
+  if (roundsEl) roundsEl.innerHTML = phasePlayers.length ? phasePlayers.map(sourceSeat => {
+    const terminalSeat = terminalBySide.get(Number(sourceSeat?.side));
+    const seat = terminalSeat ? { ...sourceSeat, active: terminalSeat.active } : sourceSeat;
+    const side = Number(seat?.side);
+    const choice = Number(seat?.choice);
+    const active = seat.active !== false;
+    const dice = [Number(seat?.firstDie) || 0, Number(seat?.secondDie) || 0].filter(value => value > 0);
+    const roll = dice.length ? dice.map(value => ['','⚀','⚁','⚂','⚃','⚄','⚅'][value]).join(' + ') : '未掷骰';
+    const pick = choiceNames[choice] || (active ? '未参与' : '已退出');
+    const decision = phase === 'SETTLED' && Number(seat?.decision) >= 3 ? decisionNames[seat.decision] || '已决定' : '';
+    const push = Number(seat?.push) > 0 ? ' · 掷出 ' + seat.push + (seat.push === 1 ? seat.decision === 5 ? '，护盾保分' : '，爆掉' : '') : '';
+    const points = phase === 'SETTLED' ? '+' + (Number(seat.roundScore) || 0) + ' 分 · 总分 ' + (Number(seat.totalScore) || 0)
+      : active ? '待收 ' + (Number(seat.pendingScore) || 0) + ' 分' : '已离场';
+    return '<article class="rm-dr-player ' + (!active ? 'is-out ' : '') + (Number(seat.roundScore) > 0 ? 'is-scored' : '') + '">'
+      + '<strong>' + escHtml(rmPlayerNames[side - 1] || ('玩家 ' + side)) + '</strong><span>' + escHtml(pick) + '</span>'
+      + '<b aria-label="骰点 ' + dice.join('、') + '">' + escHtml(roll) + '</b><small>' + escHtml((decision ? decision + push + ' · ' : '') + points) + '</small></article>';
+  }).join('') : '<div class="rm-dr-empty">' + (terminal ? '本局在首骰揭晓前结束' : '所有玩家提交策略后，首骰结果才会揭晓') + '</div>';
+  if (playersEl) playersEl.innerHTML = scoreStates.map((seat, index) => {
+    const result = terminal && rmPlayerResults[index] ? ({ WIN: '胜', LOSE: '负', DRAW: '和' }[rmPlayerResults[index]] || rmPlayerResults[index]) : '';
+    return '<article class="rm-dr-total ' + (index + 1 === lastSide ? 'is-current ' : '') + (terminal && !seat.active ? 'is-out' : '') + '">'
+      + '<strong>' + escHtml(rmPlayerNames[index] || ('玩家 ' + (index + 1))) + '</strong>'
+      + '<b>' + (Number(seat.totalScore) || 0) + '<small> 分</small></b>'
+      + '<span>' + escHtml((terminal && result ? result + ' · ' : '') + (!seat.active ? '已退出' : '护盾 ' + (seat.shieldAvailable ? '可用' : '已用'))) + '</span></article>';
+  }).join('');
+  if (logEl) {
+    logEl.innerHTML = rmMoves.slice(0, rmIndex).map((move, index) => {
+      const roundNumber = Number(move?.[4]) || 1;
+      const round = rounds.find(item => Number(item.round) === roundNumber);
+      const acted = index + 1;
+      const revealed = !!round && rmIndex >= Number(round.revealedAtMoveCount);
+      const settled = !!round && Number(round.settledAtMoveCount) >= 0 && rmIndex >= Number(round.settledAtMoveCount);
+      const side = Number(move?.[0]) || 0;
+      let description = '已提交隐藏行动';
+      if (revealed && round && acted <= Number(round.revealedAtMoveCount)) {
+        const seat = (round.revealedPlayers || []).find(player => Number(player?.side) === side);
+        if (seat && seat.choice >= 0) description = choiceNames[Number(seat.choice)] + ' · 骰点 '
+          + [seat.firstDie, seat.secondDie].filter(value => Number(value) > 0).join('+')
+          + (Number(seat.pendingScore) > 0 ? ' · 待收 ' + seat.pendingScore : '');
+      } else if (settled && round) {
+        const seat = (round.settledPlayers || []).find(player => Number(player?.side) === side);
+        if (seat && seat.decision >= 3) description = decisionNames[Number(seat.decision)]
+          + (seat.push > 0 ? ' · 掷出 ' + seat.push : '')
+          + ' · 本轮 +' + (Number(seat.roundScore) || 0) + ' · 总分 ' + (Number(seat.totalScore) || 0);
+      } else if (revealed) description = '已提交收分 / 加掷决定';
+      return '<div' + (index === rmIndex - 1 ? ' class="is-current"' : '') + '>' + (index + 1) + '. '
+        + escHtml(rmPlayerNames[side - 1] || ('玩家 ' + side)) + ' · 第 ' + roundNumber + ' 轮 · ' + escHtml(description) + '</div>';
+    }).join('') || '<div>还没有可回放的行动</div>';
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+}
+
 function drawHighCardRecordReplay() {
   const root = rmHighCardReplay;
   const status = document.getElementById('rm-hc-status');
@@ -7467,6 +8819,20 @@ function rmDraw() {
   const m = window.GameModules[rmGameType];
   const cvs = document.getElementById('rm-canvas');
   if (!m || !cvs) return;
+
+  if (rmReplayRounds.length || (rmGameType === 'DICE_RACE' && rmDiceRaceReplay)) {
+    const slider = document.getElementById('rm-slider');
+    const stepText = document.getElementById('rm-step-text');
+    if (slider) slider.value = rmIndex;
+    if (stepText) stepText.textContent = rmIndex + '/' + rmMoves.length;
+    const buttons = document.getElementById('rm-round-nav')?.children;
+    rmReplayRounds.forEach(({start, end}, index) => {
+      buttons?.[index]?.setAttribute('aria-current', (start === 0 || rmIndex > start) && rmIndex <= end ? 'step' : 'false');
+    });
+    if (rmGameType === 'DICE_RACE') drawDiceRaceRecordReplay();
+    else drawGemAuctionRecordReplay();
+    return;
+  }
 
   if (rmGameType === 'BLACKJACK') {
     drawBlackjackRecordReplay();
@@ -7638,9 +9004,28 @@ try {
 
 // 分享落地页：/?replay=<id> 直接打开对应复盘
 try {
-  const replayParam = new URLSearchParams(location.search).get('replay');
-  if (replayParam && /^[A-Za-z0-9-]+$/.test(replayParam)) openRecordReplay(replayParam);
+  const params = new URLSearchParams(location.search);
+  const replayParam = params.get('replay');
+  if (replayParam && /^[A-Za-z0-9-]+$/.test(replayParam)) {
+    openRecordReplay(replayParam, undefined, parseRecordReplayFrame(params.get('frame')));
+  }
 } catch (_) {}
+
+document.getElementById('replay-modal')?.addEventListener('cancel', event => {
+  event.preventDefault();
+  closeRecordReplay();
+});
+document.getElementById('replay-modal')?.addEventListener('keydown', function (event) {
+  if (event.key !== 'Tab') return;
+  const focusable = [...this.querySelectorAll('button:not(:disabled), input:not(:disabled)')]
+    .filter(node => node.getClientRects().length > 0);
+  const first = focusable[0], last = focusable.at(-1);
+  const wrap = event.shiftKey ? document.activeElement === first : document.activeElement === last;
+  if (wrap) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+  }
+});
 
 setInterval(loadLeaderboard, 30000); // 30 秒刷新
 setInterval(loadOnlineStats, 30000);

@@ -12,12 +12,15 @@ const source = readFileSync(appFile, 'utf8');
 const catalog = readFileSync(catalogFile, 'utf8');
 const start = source.indexOf('function mod()');
 const end = source.indexOf('let useBinary =', start);
-assert.ok(start >= 0 && end > start, 'Locate the actual production module initialization');
-const production = source.slice(start, end);
+const keyboardStart = source.indexOf('function isBoardKeyboardCell(');
+const keyboardEnd = source.indexOf('function moveBoardKeyboardCursor', keyboardStart);
+assert.ok(start >= 0 && end > start && keyboardStart >= 0 && keyboardEnd > keyboardStart,
+  'Locate the actual production module initialization and keyboard cursor helpers');
+const production = source.slice(start, end) + source.slice(keyboardStart, keyboardEnd);
 const filename = 'app.js:game-metadata';
 const terminalMessage = '你获得胜利 · 对手超时判负';
 const staleFooter = 'STALE: previous game description';
-const context = createContext({ addEventListener() {} });
+const context = createContext({ addEventListener() {}, keyboardCursor: null });
 context.window = context;
 runInContext(catalog, context, { filename: 'games.js' });
 const modules = context.GameModules;
@@ -52,11 +55,16 @@ function prepare(state, { missingFooter = false, missingPanels = false } = {}) {
   const status = { textContent: terminalMessage };
   nodes.set('status-msg', status);
   const classes = new Set();
-  const canvas = { style: {}, width: 0, height: 0, parentElement: { classList: {
+  const attributes = {};
+  const canvas = { style: {}, width: 0, height: 0, tabIndex: -1,
+    setAttribute(name, value) { attributes[name] = String(value); },
+    removeAttribute(name) { delete attributes[name]; },
+    getAttribute(name) { return attributes[name] || null; },
+    parentElement: { classList: {
     toggle(name, enabled) { if (enabled) classes.add(name); else classes.delete(name); }
   } } };
   Object.assign(context, {
-    currentGameType: 'GOMOKU', gameState: state, canvas,
+    currentGameType: 'GOMOKU', gameState: state, canvas, boardKeyboardStatus: { textContent: '' },
     document: { getElementById(id) { return nodes.get(id) || null; } },
     resetHighCardChoice() {}, resetBlackjackAction() {},
     updateTurnStatus() { throw new Error('Initializing metadata must not run turn-state effects'); },
@@ -77,6 +85,8 @@ function verify(view, type, { missingFooter = false } = {}) {
   assert.equal(view.status.textContent, terminalMessage, 'Preserve the terminal message');
   if (!missingFooter) assert.equal(view.footer.textContent, module.footer, 'Show the current game description without a turn update');
   assert.equal(view.canvas.style.display, module.html ? 'none' : '');
+  assert.equal(view.canvas.tabIndex, module.keyboardGrid ? 0 : -1, 'Only canvas board games join the keyboard tab order');
+  assert.equal(view.canvas.getAttribute('aria-describedby'), module.keyboardGrid ? 'board-keyboard-status' : null);
   assert.equal(view.classes.has('has-blackjack'), type === 'BLACKJACK');
   for (const [id, node] of view.nodes) {
     if (id === 'board-footer' || id === 'status-msg') continue;

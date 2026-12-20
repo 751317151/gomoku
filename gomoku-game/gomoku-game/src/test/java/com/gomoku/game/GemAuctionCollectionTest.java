@@ -76,6 +76,7 @@ class GemAuctionCollectionTest {
         GemAuctionEngine game = game(3); round(game, 2,1,0);
         act(game, 1,8);
         assertEquals(8, player(game, 1, 1).get("bid"));
+        assertEquals(-2, game.getMoveHistory().get(3)[1], "公共历史在揭晓前不保存真实暗标");
         assertFalse(player(game, 2, 1).containsKey("bid"));
         assertFalse(player(game, 0, 1).containsKey("bid"));
         assertEquals(28, player(game, 0, 1).get("coins"));
@@ -105,6 +106,22 @@ class GemAuctionCollectionTest {
         act(game, 2,1); act(game, 4,0);
         assertEquals(30, game.getCoins(1)); assertEquals(3, game.getGems(3));
         assertEquals(0, game.getGems(1));
+        assertEquals(-2, game.getMoveHistory().get(0)[1], "离场席位的暗标未参与揭晓，不进入公开历史");
+        assertEquals(2, game.getMoveHistory().get(1)[1], "留场席位正常揭晓的暗标继续可见");
+    }
+    @Test void earlyFinishHidesOnlyUnrevealedBidsAndPreservesCompletedRounds() {
+        for (int exitingSide : new int[]{1, 2}) {
+            GemAuctionEngine game = game(2); round(game, 2, 1);
+            act(game, 1, 8);
+            assertTrue(game.forfeit(exitingSide)); assertTrue(game.isOver());
+            List<int[]> history = game.getMoveHistory();
+            assertEquals(3, history.size()); assertEquals(3, game.getMoveCount());
+            assertEquals(2, history.get(0)[1]); assertEquals(1, history.get(1)[1]);
+            assertEquals(-2, history.get(2)[1], "提前结束的当前轮暗标即使来自胜方也保持隐藏");
+            assertTrue(game.getLastMoveEffects().isEmpty());
+            assertEquals(28, game.getCoins(1), "未揭晓暗标不扣款");
+            if (exitingSide == 2) assertEquals(8, player(game, 1, 1).get("bid"), "持有者仍能看到自己的私有选择");
+        }
     }
     @Test void historiesAreDeepSnapshotsAndEveryAwardAndRecoveryIsRecorded() {
         GemAuctionEngine game = game(2); round(game, 1,0); round(game, 0,1);

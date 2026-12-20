@@ -243,6 +243,10 @@ try {
   await layout(desktop, '1280px 桌面双海域与部署控件布局完整');
   await layout(mobile, '390px 手机海域纵向排布，无横向溢出，控件可触摸');
   await assertDeployStatus(pages, '初始舰船徽章全部待部署，不误报已沉');
+  await desktop.eval('window.__bsSavedView=rpgView;rpgView={...rpgView,ownGrid:[[1]]};renderBattleshipPanel()');
+  check('舰位网格结构无效时清空旧海图并隐藏部署控件', await desktop.eval('document.getElementById("bs-phase").textContent==="等待舰队情报"&&document.querySelectorAll("#bs-own-grid .bs-cell,#bs-target-grid .bs-cell").length===0&&document.getElementById("bs-deploy-tools").hidden&&document.getElementById("bs-fleet-status").textContent===""'));
+  await desktop.eval('rpgView=__bsSavedView;delete window.__bsSavedView;renderBattleshipPanel()');
+  check('恢复有效舰队快照后重新显示部署海图', await desktop.eval('document.getElementById("bs-phase").textContent.includes("舰队部署")&&document.querySelectorAll("#bs-own-grid .bs-cell").length===100'));
 
   const fleets = {
     1: [[0,0,1],[2,0,1],[4,0,1],[6,0,1],[8,0,1]],

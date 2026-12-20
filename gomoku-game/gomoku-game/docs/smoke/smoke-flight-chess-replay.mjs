@@ -8,7 +8,7 @@ import { runInNewContext } from 'node:vm';
 
 const source = readFileSync(process.env.CATALOG_SOURCE || new URL('../../src/main/resources/static/js/games.js', import.meta.url), 'utf8');
 const app = readFileSync(process.env.APP_SOURCE || new URL('../../src/main/resources/static/app.js', import.meta.url), 'utf8');
-const context = { addEventListener() {} }; context.window = context;
+const context = { addEventListener() {}, keyboardCursor: null, updateBoardKeyboardStatus() {} }; context.window = context;
 const session = new Session(); session.connect();
 const post = (method, params = {}) => new Promise((resolve, reject) => session.post(method, params, (error, result) => error ? reject(error) : resolve(result)));
 await post('Profiler.enable');
@@ -214,6 +214,7 @@ runInNewContext(app.slice(clickStart, clickEnd), context, { filename: 'app.js:fl
 function clickFixture(legalMoves, { scale = 1, phase = 'MOVE', over = false } = {}) {
   const calls = { sent: [], draws: 0 };
   Object.assign(context, { currentGameType: 'FLIGHT_CHESS', selectedFrom: null, rpgView: { legalMoves, phase, over },
+    board: game.initialBoard(), keyboardCursor: null,
     canvas: { width: 462, height: 462, getBoundingClientRect: () => ({ left: 17, top: 23, width: 462 * scale, height: 462 * scale }) },
     mod: () => game, drawBoard() { calls.draws++; }, sendMove(...move) { calls.sent.push(move); } });
   return { calls, click(row, col) { context.tryMoveFromPixel(17 + (21 + col * 30) * scale, 23 + (21 + row * 30) * scale); } };
@@ -222,6 +223,7 @@ const takeoff = { fromRow: 1, fromCol: 2, toRow: 0, toCol: 0 };
 const running = { fromRow: 0, fromCol: 0, toRow: 0, toCol: 6 };
 check('A selected takeoff can land on an occupied friendly origin instead of reselecting it', () => {
   const f = clickFixture([takeoff, running]); f.click(1, 2); f.click(0, 0);
+  assert.deepEqual(plain(context.keyboardCursor), { row: 0, col: 0 });
   assert.deepEqual(f.calls.sent, [[0, 0, 1, 2]]); assert.equal(context.selectedFrom, null);
 });
 check('A running piece can land on another friendly origin in scaled mobile coordinates', () => {
@@ -243,7 +245,9 @@ check('Empty legal moves, PASS, finished games and out-of-board clicks never sen
     f.click(1, 2); f.click(0, 0); f.click(-1, -1); assert.equal(f.calls.sent.length, 0);
   }
   const f = clickFixture([takeoff]); f.click(5, 5); f.click(-1, 1);
-  assert.equal(context.selectedFrom, null); assert.equal(f.calls.draws, 0);
+  assert.equal(context.selectedFrom, null); assert.equal(f.calls.draws, 1);
+  assert.deepEqual(plain(context.keyboardCursor), { row: 5, col: 5 });
+  assert.equal(f.calls.sent.length, 0);
 });
 const captured = await post('Profiler.takePreciseCoverage');
 await post('Profiler.stopPreciseCoverage'); session.disconnect();

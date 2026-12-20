@@ -90,6 +90,20 @@ class BinaryMessageEncoderTest {
     }
 
     @Test
+    void keepsHeartbeatAckAsJsonOnNegotiatedChannel() {
+        EmbeddedChannel channel = new EmbeddedChannel(new BinaryMessageEncoder());
+        try {
+            channel.attr(GameProtocol.BINARY_MODE).set(Boolean.TRUE);
+            GameMessage ping = new GameMessage(GameMessage.Type.PING);
+            String json = new com.google.gson.Gson().toJson(ping);
+            assertTrue(channel.writeOutbound(new TextWebSocketFrame(json)));
+            TextWebSocketFrame response = channel.readOutbound();
+            try { assertEquals(json, response.text()); } finally { response.release(); }
+            assertNull(channel.readOutbound());
+        } finally { channel.finishAndReleaseAll(); }
+    }
+
+    @Test
     void scopedErrorsKeepRoomIdOnNegotiatedConnections() {
         EmbeddedChannel channel = new EmbeddedChannel(new BinaryMessageEncoder());
         try {

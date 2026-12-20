@@ -8,7 +8,7 @@ import { createContext, runInContext } from 'node:vm';
 
 const source = readFileSync(process.env.APP_SOURCE || new URL('../../src/main/resources/static/app.js', import.meta.url), 'utf8');
 const catalog = readFileSync(process.env.CATALOG_SOURCE || new URL('../../src/main/resources/static/js/games.js', import.meta.url), 'utf8');
-const start = source.indexOf('function openRecordReplay(id, gameType) {');
+const start = source.indexOf('function openRecordReplay(');
 const end = source.indexOf('// 排行榜（分游戏页签）', start);
 assert.ok(start > 0 && end > start, 'Locate complete production replay functions');
 const functions = source.slice(start, end);
@@ -35,13 +35,17 @@ function prepare(record, { ok = true, missingNodes = false } = {}) {
     setAttribute(name, value) { this.attributes[name] = String(value); },
     getAttribute(name) { return this.attributes[name] ?? null; },
     classList: { shown: false, add() { this.shown = true; }, remove() { this.shown = false; }, contains() { return this.shown; }, toggle(_name, value) { this.shown = Boolean(value); return this.shown; } } });
-  const nodes = Object.fromEntries(['rm-share', 'rm-title', 'rm-sub', 'rm-canvas', 'rm-rpg-log', 'rm-battleship-replay', 'rm-bs-status', 'rm-bs-fleets', 'rm-bs-grid-1', 'rm-bs-grid-2', 'rm-bs-player-1', 'rm-bs-player-2', 'rm-bs-log', 'rm-doudizhu-replay', 'rm-ddz-status', 'rm-ddz-players', 'rm-ddz-table-label', 'rm-ddz-table-cards', 'rm-ddz-log', 'rm-uno-replay', 'rm-uno-status', 'rm-uno-players', 'rm-uno-table', 'rm-uno-table-label', 'rm-uno-log', 'rm-high-card-replay', 'rm-hc-status', 'rm-hc-players', 'rm-hc-round-label', 'rm-hc-cards', 'rm-hc-log', 'rm-play-btn', 'rm-slider', 'rm-step-text', 'replay-modal'].map(id => [id, node()]));
+  const nodes = Object.fromEntries(['rm-share', 'rm-title', 'rm-sub', 'rm-canvas', 'rm-rpg-log', 'rm-battleship-replay', 'rm-bs-status', 'rm-bs-fleets', 'rm-bs-grid-1', 'rm-bs-grid-2', 'rm-bs-player-1', 'rm-bs-player-2', 'rm-bs-log', 'rm-doudizhu-replay', 'rm-ddz-status', 'rm-ddz-players', 'rm-ddz-table-label', 'rm-ddz-table-cards', 'rm-ddz-log', 'rm-uno-replay', 'rm-uno-status', 'rm-uno-players', 'rm-uno-table', 'rm-uno-table-label', 'rm-uno-log', 'rm-high-card-replay', 'rm-hc-status', 'rm-hc-players', 'rm-hc-round-label', 'rm-hc-cards', 'rm-hc-log', 'rm-dice-race-replay', 'rm-dr-status', 'rm-dr-players', 'rm-dr-round-label', 'rm-dr-rounds', 'rm-dr-log', 'rm-play-btn', 'rm-slider', 'rm-step-text', 'replay-modal'].map(id => [id, node()]));
+  for (const id of ['rm-round-nav', 'rm-gem-auction-replay', 'rm-ga-lot', 'rm-ga-seats', 'rm-ga-log']) nodes[id] = node();
+  for (const id of ['rm-content', 'rm-feedback', 'rm-message', 'rm-retry', 'rm-share-panel', 'rm-share-status', 'rm-share-url']) nodes[id] = node();
+  Object.assign(nodes['replay-modal'], { open: false, showModal() { this.open = true; }, close() { this.open = false; } });
   const replayBox = node();
   const controls = [node(), nodes['rm-play-btn'], node(), nodes['rm-slider']];
   Object.assign(context, {
     rmMoves: [], rmEffects: [], rmInitialBoard: null, rmTerminalInactiveSides: null, rmGameType: 'GOMOKU',
-    rmPlayerCount: 2, rmShareId: null, rmIndex: 0, rmTimer: null, rmPlaying: false, rmReplayEmpty: false, rmHighCardReplay: null, RM_SPEED: 350,
+    rmPlayerCount: 2, rmShareId: null, rmIndex: 0, rmTimer: null, rmPlaying: false, rmReplayEmpty: false, rmHighCardReplay: null, rmDiceRaceReplay: null, RM_SPEED: 350,
     document: { getElementById: id => missingNodes && id !== 'replay-modal' ? null : nodes[id], querySelectorAll: () => missingNodes ? [] : controls, querySelector: () => replayBox },
+    rmLoad: null, rmReturnFocus: null, rmShareAttempt: 0, AbortController, AbortSignal,
     fetch: async () => ({ ok, json: async () => record }), alert: text => alerts.push(text),
     gameTypeLabel: type => type, formatStamp: () => '2026-12-07',
     escHtml: text => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;'),
@@ -53,7 +57,7 @@ function prepare(record, { ok = true, missingNodes = false } = {}) {
   draws.length = 0;
   return { nodes, controls, alerts, timers };
 }
-async function open(id = 'test-record', type) { context.openRecordReplay(id, type); await new Promise(resolve => setImmediate(resolve)); }
+async function open(id = 'test-record', type, frame) { await context.openRecordReplay(id, type, frame); }
 function record(type = 'GOMOKU', moves = [], count = moves.length) {
   return { gameType: type, moveHistory: moves, moveCount: count, moveEffects: [], reason: '认输',
     participants: [{ name: '退出者', result: 'LOSE' }, { name: '胜方', result: 'WIN' }] };
@@ -86,8 +90,9 @@ for (const [label, history, count] of [
   await check('Unavailable or inconsistent archive: ' + label, async () => {
     const state = prepare({ ...record(), moveHistory: history, moveCount: count });
     context.rmMoves = [[0, 0, 1]];
-    await open(); assert.match(state.alerts[0], /棋谱未存档/);
-    assert.equal(state.nodes['replay-modal'].classList.shown, false);
+    await open(); assert.match(state.nodes['rm-message'].textContent, /棋谱未存档/);
+    assert.equal(state.nodes['rm-content'].hidden, true);
+    assert.equal(state.nodes['rm-retry'].hidden, true);
     assert.deepEqual(plain(context.rmMoves), [[0, 0, 1]], 'A failed open preserves the current replay');
   });
 }
@@ -186,6 +191,127 @@ await check('High Card final forfeit preserves the last reveal and hides the unf
   assert.match(state.nodes['rm-hc-cards'].innerHTML, /9/);
   assert.doesNotMatch(state.nodes['rm-hc-cards'].innerHTML, /8/);
 });
+await check('Dice Race archive separates hidden strategy, public rolls and settled decisions by frame', async () => {
+  const rec = record('DICE_RACE', [
+    [1, -2, 0, 0, 1, 0, 0, 0], [2, -2, 0, 0, 1, 0, 0, 0], [3, -2, 0, 0, 1, 0, 0, 0],
+    [1, -2, 0, 0, 1, 0, 0, 0], [2, -2, 0, 0, 1, 0, 0, 0]
+  ]);
+  rec.participants = [
+    { name: '甲', stone: 1, result: 'WIN' }, { name: '乙', stone: 2, result: 'LOSE' }, { name: '丙', stone: 3, result: 'LOSE' }
+  ];
+  rec.diceRaceReplay = { rounds: [{ round: 1, revealedAtMoveCount: 3,
+    revealedPlayers: [
+      { side: 1, active: true, choice: 1, firstDie: 4, secondDie: 5, pendingScore: 9, decision: -1, totalScore: 0, shieldAvailable: true },
+      { side: 2, active: true, choice: 0, firstDie: 3, secondDie: 0, pendingScore: 3, decision: -1, totalScore: 0, shieldAvailable: true },
+      { side: 3, active: true, choice: 0, firstDie: 2, secondDie: 0, pendingScore: 2, decision: -1, totalScore: 0, shieldAvailable: true }
+    ], settledAtMoveCount: 5, settledPlayers: [
+      { side: 1, active: true, choice: 1, firstDie: 4, secondDie: 5, pendingScore: 0, decision: 5, push: 1, roundScore: 9, totalScore: 9, streak: 1, shieldAvailable: false },
+      { side: 2, active: true, choice: 0, firstDie: 3, secondDie: 0, pendingScore: 0, decision: 3, push: 0, roundScore: 3, totalScore: 3, streak: 1, shieldAvailable: true },
+      { side: 3, active: true, choice: 0, firstDie: 2, secondDie: 0, pendingScore: 0, decision: 0, push: 0, roundScore: 2, totalScore: 2, streak: 1, shieldAvailable: true }
+    ] }], terminalPlayers: [
+      { side: 1, active: true, totalScore: 9, streak: 1, shieldAvailable: false },
+      { side: 2, active: true, totalScore: 3, streak: 1, shieldAvailable: true },
+      { side: 3, active: true, totalScore: 2, streak: 1, shieldAvailable: true }
+    ] };
+  const state = prepare(rec); await open();
+  assert.equal(state.nodes['rm-dice-race-replay'].style.display, 'flex');
+  assert.match(state.nodes['rm-dr-status'].textContent, /终局 · 已结算 1 \/ 1 轮/);
+  assert.match(state.nodes['rm-dr-rounds'].innerHTML, /护盾加掷/);
+  assert.match(state.nodes['rm-dr-rounds'].innerHTML, /总分 9/);
+  context.rmSeek(4);
+  assert.match(state.nodes['rm-dr-status'].textContent, /等待收分 \/ 加掷决定/);
+  assert.match(state.nodes['rm-dr-rounds'].innerHTML, /冒险/);
+  assert.doesNotMatch(state.nodes['rm-dr-rounds'].innerHTML, /护盾加掷/);
+  assert.match(state.nodes['rm-dr-log'].innerHTML, /已提交收分 \/ 加掷决定/);
+  context.rmSeek(2);
+  assert.match(state.nodes['rm-dr-status'].textContent, /策略暗选中/);
+  assert.match(state.nodes['rm-dr-rounds'].innerHTML, /策略尚未揭晓|提交策略/);
+  assert.doesNotMatch(state.nodes['rm-dr-log'].innerHTML, /冒险|⚃|⚄/);
+});
+await check('Dice Race terminal forfeit keeps an unfinished revealed phase unscored', async () => {
+  const rec = record('DICE_RACE', [[1,-2,0,0,1,0,0,0],[2,-2,0,0,1,0,0,0],[3,-2,0,0,1,0,0,0]]);
+  rec.participants = [{ name: '甲', stone: 1, result: 'WIN' }, { name: '乙', stone: 2, result: 'LOSE' }, { name: '丙', stone: 3, result: 'LOSE' }];
+  rec.diceRaceReplay = { rounds: [{ round: 1, revealedAtMoveCount: 3, revealedPlayers: [
+    { side: 1, active: true, choice: 1, firstDie: 4, secondDie: 5, pendingScore: 9, decision: -1, totalScore: 0, shieldAvailable: true },
+    { side: 2, active: false, choice: 0, firstDie: 3, secondDie: 0, pendingScore: 0, decision: -1, totalScore: 0, shieldAvailable: true },
+    { side: 3, active: false, choice: 0, firstDie: 2, secondDie: 0, pendingScore: 0, decision: -1, totalScore: 0, shieldAvailable: true }
+  ], settledAtMoveCount: -1, settledPlayers: null }], terminalPlayers: [
+    { side: 1, active: true, choice: -1, decision: -1, totalScore: 0, shieldAvailable: true },
+    { side: 2, active: false, choice: -1, decision: -1, totalScore: 0, shieldAvailable: true },
+    { side: 3, active: false, choice: -1, decision: -1, totalScore: 0, shieldAvailable: true }
+  ] };
+  const state = prepare(rec); await open();
+  assert.match(state.nodes['rm-dr-status'].textContent, /已揭晓骰点，但未结算/);
+  assert.match(state.nodes['rm-dr-rounds'].innerHTML, /待收 9 分/);
+  assert.doesNotMatch(state.nodes['rm-dr-rounds'].innerHTML, /护盾加掷|加掷 1/);
+  assert.match(state.nodes['rm-dr-players'].innerHTML, /0/);
+});
+await check('Legacy Dice Race records without a phase snapshot keep the text report', async () => {
+  const state = prepare(record('DICE_RACE', [[1, 0, 4, 10]])); await open();
+  assert.equal(state.nodes['rm-dice-race-replay'].style.display, 'none');
+  assert.equal(state.nodes['rm-rpg-log'].style.display, 'block');
+  assert.match(state.nodes['rm-rpg-log'].innerHTML, /稳健/);
+});
+await check('Dice Race next hidden round keeps the last public dice while showing the current strategy phase', async () => {
+  const rec = record('DICE_RACE', [[1,-2,0,0,1,0,0,0],[2,-2,0,0,1,0,0,0],
+    [1,-2,0,0,2,0,0,0],[2,-2,0,0,2,0,0,0]]);
+  const players = [{ side: 1, active: true, choice: 0, firstDie: 4, secondDie: 0,
+    decision: -1, roundScore: 4, totalScore: 4, shieldAvailable: true },
+  { side: 2, active: true, choice: 0, firstDie: 3, secondDie: 0,
+    decision: -1, roundScore: 3, totalScore: 3, shieldAvailable: true }];
+  rec.diceRaceReplay = { rounds: [{ round: 1, revealedAtMoveCount: 2, revealedPlayers: players,
+    settledAtMoveCount: 2, settledPlayers: players }, { round: 2, revealedAtMoveCount: 4,
+    revealedPlayers: players, settledAtMoveCount: 4, settledPlayers: players }] };
+  const state = prepare(rec); await open(); context.rmSeek(3);
+  assert.match(state.nodes['rm-dr-status'].textContent, /第 2 轮 · 策略暗选中/);
+  assert.match(state.nodes['rm-dr-round-label'].textContent, /第 1 轮 · 得分结算/);
+  assert.match(state.nodes['rm-dr-rounds'].innerHTML, /⚃/);
+  assert.match(state.nodes['rm-dr-log'].innerHTML, /第 2 轮 · 已提交隐藏行动/);
+  context.rmSeek(2);
+  assert.match(state.nodes['rm-dr-status'].textContent, /第 1 轮 · 结算已公开/);
+});
+await check('Gem Auction cancelled private bids remain hidden after the last reveal', async () => {
+  const state = prepare(record('GEM_AUCTION', [[1,7,3,23,3,1,0,3,0,0],
+    [2,-2,0,30,0,2,1,0,0,0]])); await open();
+  assert.match(state.nodes['rm-ga-log'].innerHTML, /出价 7/);
+  assert.match(state.nodes['rm-ga-log'].innerHTML, /隐藏出价（第 2 轮，未揭晓）/);
+  assert.doesNotMatch(state.nodes['rm-ga-log'].innerHTML, /出价 -2|弃拍/);
+  assert.match(state.nodes['rm-ga-lot'].innerHTML, /终局 · 未揭晓/);
+  assert.match(state.nodes['rm-ga-seats'].innerHTML, /出价已取消/);
+});
+await check('Gem Auction only changes the collection and balances at a shared reveal, including ties and passes', async () => {
+  const rec = record('GEM_AUCTION', [[2,5,3,25,3,1,0,3,0,0],[1,5,3,25,3,1,0,3,0,0],
+    [1,0,0,27,3,2,1,0,0,2],[2,0,0,27,3,2,1,0,0,2],
+    [2,2,0,25,3,3,0,0,0,0],[1,7,10,20,13,3,0,7,3,0]]);
+  rec.participants = [{stone:2, name:'乙'}, {stone:1, name:'甲<桌>'}];
+  const { nodes } = prepare(rec); await open();
+  assert.equal(nodes['rm-gem-auction-replay'].style.display, 'flex');
+  assert.equal(nodes['rm-rpg-log'].style.display, 'none');
+  assert.match(nodes['rm-round-nav'].innerHTML, /rmSeek\(6\)/);
+  assert.match(nodes['rm-ga-seats'].innerHTML, /甲&lt;桌.*13 分.*组合 \+3.*红宝石 2 枚.*余 20 金币/);
+  context.rmSeek(5);
+  assert.match(nodes['rm-ga-seats'].innerHTML, /余 27 金币/);
+  assert.doesNotMatch(nodes['rm-ga-log'].innerHTML, /出价 2|组合 \+3/);
+  context.rmSeek(4);
+  assert.match(nodes['rm-ga-lot'].innerHTML, /流拍/);
+  assert.match(nodes['rm-ga-seats'].innerHTML, /回收 2 金币/);
+  context.rmSeek(2);
+  assert.match(nodes['rm-ga-lot'].innerHTML, /2 人并列中标/);
+  assert.equal(nodes['rm-ga-seats'].innerHTML.match(/红宝石 1 枚/g).length, 2);
+  context.rmSeek(1);
+  assert.match(nodes['rm-ga-seats'].innerHTML, /已暗投/);
+  assert.doesNotMatch(nodes['rm-ga-seats'].innerHTML + nodes['rm-ga-log'].innerHTML, /出价 5|中标|余 25|红宝石 1 枚/);
+  context.rmSeek(0);
+  assert.match(nodes['rm-ga-seats'].innerHTML, /余 30 金币/);
+  assert.doesNotMatch(nodes['rm-ga-seats'].innerHTML, /已暗投/);
+  context.fetch = async () => ({ ok: true, json: async () => record('GEM_AUCTION', [[1,0,3,30,3],[2,-2,0,30,0]]) });
+  await open('legacy-gem');
+  assert.equal(nodes['rm-gem-auction-replay'].style.display, 'none');
+  assert.equal(nodes['rm-round-nav'].hidden, true);
+  assert.match(nodes['rm-rpg-log'].innerHTML, /出价 0.*已提交隐藏出价（未揭晓）/);
+  assert.doesNotMatch(nodes['rm-rpg-log'].innerHTML, /第 1 轮/);
+  assert.equal(context.replayActionText('DICE_RACE', [2,-2,0,0]), '已提交隐藏行动');
+});
 await check('Card replay explains expanded cards and manual attack targets', async () => {
   const expanded = context.replayActionText('CARD', [1, 22, 3]);
   const attack = context.replayActionText('CARD', [2, 100, -1]);
@@ -266,7 +392,46 @@ await check('Battleship archive keeps deployments secret until terminal frame an
   assert.doesNotMatch(state.nodes['rm-bs-grid-1'].innerHTML + state.nodes['rm-bs-grid-2'].innerHTML, /has-ship/);
 });
 await check('HTTP errors show loading feedback', async () => {
-  const state = prepare(null, { ok: false }); await open(); assert.deepEqual(state.alerts, ['对局记录加载失败']);
+  const state = prepare(null, { ok: false }); await open();
+  assert.match(state.nodes['rm-message'].textContent, /无法加载/);
+  assert.equal(state.nodes['rm-retry'].hidden, false);
+});
+await check('Expired archives are distinguished from retryable errors', async () => {
+  const state = prepare(null);
+  context.fetch = async () => ({ ok: false, status: 404 });
+  await open();
+  assert.match(state.nodes['rm-message'].textContent, /找不到该对局记录/);
+  assert.equal(state.nodes['rm-retry'].hidden, true);
+});
+await check('Retry preserves the shared frame and clears loading feedback', async () => {
+  const state = prepare(null, { ok: false }); await open('retry-id', 'GOMOKU', 1);
+  context.fetch = async () => ({ ok: true, json: async () => record('GOMOKU', [[0, 0, 1], [0, 1, 2]]) });
+  await context.retryRecordReplay();
+  assert.equal(state.nodes['rm-content'].hidden, false);
+  assert.equal(state.nodes['rm-feedback'].hidden, true);
+  assert.equal(state.nodes['rm-step-text'].textContent, '1/2');
+});
+await check('Replacement and close abort pending requests and ignore late results', async () => {
+  const state = prepare(null);
+  const pending = [];
+  context.fetch = (_url, { signal }) => new Promise(resolve => pending.push({ signal, resolve }));
+  const first = open('first'), second = open('second');
+  assert.equal(pending[0].signal.aborted, true);
+  pending[0].resolve({ ok: true, json: async () => record() }); await first;
+  assert.match(state.nodes['rm-message'].textContent, /正在加载/);
+  context.closeRecordReplay();
+  assert.equal(pending[1].signal.aborted, true);
+  pending[1].resolve({ ok: true, json: async () => record() }); await second;
+  assert.equal(state.nodes['replay-modal'].open, false);
+  assert.equal(state.nodes['rm-content'].hidden, true);
+});
+await check('Share frame parser rejects invalid values and oversize frames clamp', async () => {
+  for (const value of [null, '', '-1', '1.5', '1e2', '9007199254740992']) assert.equal(context.parseRecordReplayFrame(value), null);
+  assert.equal(context.parseRecordReplayFrame('0'), 0);
+  assert.equal(context.parseRecordReplayFrame('12'), 12);
+  const state = prepare(record('GOMOKU', [[0, 0, 1], [0, 1, 2]]));
+  await open('test-record', undefined, 12);
+  assert.equal(state.nodes['rm-step-text'].textContent, '2/2');
 });
 await check('Optional replay nodes do not prevent opening an archive', async () => {
   const state = prepare(record(), { missingNodes: true }); await open(); assert.deepEqual(state.alerts, []);

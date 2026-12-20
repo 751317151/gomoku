@@ -149,6 +149,14 @@ try {
   await page.send('Page.navigate', { url: APP });
   await until(() => page.eval(
     "typeof switchAuthTab === 'function' && !!document.getElementById('tab-register')"), '页面就绪');
+  check('登录页签使用标准 tab 语义', await page.eval('(()=>{const tabs=[...document.querySelectorAll(".account-tabs [role=tab]")];return tabs.length===3&&tabs.filter(t=>t.getAttribute("aria-selected")==="true").length===1&&tabs.find(t=>t.id==="tab-guest")?.getAttribute("aria-selected")==="true"})()'));
+  await page.eval('document.getElementById("tab-guest").focus();true');
+  await page.key('ArrowRight', 'ArrowRight', 39);
+  check('右方向键切换到登录页签并同步 aria-selected', await page.eval('document.activeElement.id==="tab-login"&&document.getElementById("tab-login").getAttribute("aria-selected")==="true"&&document.getElementById("tab-guest").getAttribute("aria-selected")==="false"'));
+  await page.key('ArrowRight', 'ArrowRight', 39);
+  check('右方向键继续切换到注册页签', await page.eval('document.activeElement.id==="tab-register"&&document.getElementById("tab-register").getAttribute("aria-selected")==="true"'));
+  await page.key('Home', 'Home', 36);
+  check('Home 回到游客页签', await page.eval('document.activeElement.id==="tab-guest"&&document.getElementById("tab-guest").getAttribute("aria-selected")==="true"'));
 
   await page.eval(`switchAuthTab('register');
     document.getElementById('player-name').value = '安全界面测试';
@@ -187,6 +195,16 @@ try {
   await page.eval('openAccountSecurity()');
   check('账号安全面板可打开',
     await page.eval("document.getElementById('account-security-modal').classList.contains('show')"));
+  await until(() => page.eval("document.activeElement.id === 'account-old-password'"), '账号安全初始焦点');
+  check('账号安全打开后焦点进入当前密码', await page.eval("document.activeElement.id === 'account-old-password'"));
+  await page.key('Tab', 'Tab', 9, 8);
+  check('账号安全 Shift+Tab 从首个输入回到关闭按钮', await page.eval("document.activeElement.textContent === '关闭'"));
+  await page.key('Tab', 'Tab', 9);
+  check('账号安全 Tab 从关闭按钮回到当前密码', await page.eval("document.activeElement.id === 'account-old-password'"));
+  await page.key('Escape', 'Escape', 27);
+  check('账号安全 Escape 关闭并释放背景滚动', await page.eval("!document.getElementById('account-security-modal').classList.contains('show')&&getComputedStyle(document.body).overflow !== 'hidden'"));
+  await page.eval('openAccountSecurity()');
+  await until(() => page.eval("document.getElementById('account-security-modal').classList.contains('show')"), '重新打开账号安全');
   const visible = await page.eval(`(() => {
     const box = document.querySelector('.account-security-box');
     const rect = box.getBoundingClientRect();

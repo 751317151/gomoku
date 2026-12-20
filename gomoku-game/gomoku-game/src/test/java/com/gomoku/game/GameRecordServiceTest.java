@@ -281,6 +281,98 @@ class GameRecordServiceTest {
     }
 
     @Test
+    void legacyDiceRaceKeepsSettledScoresAndDoesNotReuseTheLastZeroPointSettlement() throws Exception {
+        GameRecordService service = newService();
+        try {
+            GameRecord record = new GameRecord();
+            record.setGameType("DICE_RACE"); record.setRoomId("LEGACY-FOUR"); record.setMoveCount(3);
+            int[] bust = {1, 1, 0, 0};
+            int[] scored = {2, 0, 4, 4};
+            record.setMoveHistory(List.of(bust, scored, bust.clone()));
+            record.setMoveEffects(List.of(List.of(), List.of(bust, scored), List.of(bust, scored)));
+            service.saveAsync(record); service.flushForTest();
+
+            GameRecord result = service.getPublicRecord(record.getId());
+            assertNull(result.getDiceRaceReplay());
+            assertArrayEquals(bust, result.getMoveHistory().get(0));
+            assertArrayEquals(scored, result.getMoveHistory().get(1));
+            assertArrayEquals(new int[]{1, -2, 0, 0}, result.getMoveHistory().get(2));
+            assertTrue(result.getMoveEffects().stream().allMatch(List::isEmpty));
+            assertArrayEquals(bust, service.getRecord(record.getId()).getMoveHistory().get(2));
+        } finally { service.shutdown(); }
+    }
+
+    @Test
+    void legacyDiceRaceKeepsPublicRollsAndDecisionsWithoutPublishingUnresolvedActions() throws Exception {
+        GameRecordService service = newService();
+        try {
+            GameRecord record = new GameRecord();
+            record.setGameType("DICE_RACE"); record.setRoomId("LEGACY-EIGHT"); record.setMoveCount(8);
+            List<int[]> moves = List.of(
+                    new int[]{1, 1, 0, 0, 1, 4, 4, 0}, new int[]{2, 1, 0, 0, 1, 2, 3, 0},
+                    new int[]{1, 3, 8, 8, 1, 0, 0, 0}, new int[]{2, 4, 0, 0, 1, 0, 0, 1},
+                    new int[]{3, 2, 0, 0, 2, 0, 0, 0}, new int[]{1, 1, 0, 8, 2, 4, 4, 0},
+                    new int[]{2, 1, 0, 0, 2, 3, 2, 0}, new int[]{1, 5, 0, 8, 2, 0, 0, 0});
+            record.setMoveHistory(moves);
+            service.saveAsync(record); service.flushForTest();
+
+            List<int[]> result = service.getPublicRecord(record.getId()).getMoveHistory();
+            for (int index : List.of(0, 1, 2, 3, 5, 6)) assertArrayEquals(moves.get(index), result.get(index));
+            for (int index : List.of(4, 7)) assertArrayEquals(new int[]{moves.get(index)[0], -2, 0, 0, 2, 0, 0, 0}, result.get(index));
+        } finally { service.shutdown(); }
+    }
+
+    @Test
+    void diceRaceReplaySnapshotSurvivesArchiveAndPublicHistoryHidesPhaseActions() throws Exception {
+        Path dir = Files.createTempDirectory("record-dice-race");
+        GameRecordService svc = new GameRecordService(dir);
+        svc.init();
+        GameRecord rec = new GameRecord();
+        rec.setGameType("DICE_RACE"); rec.setRoomId("ROOM-DICE-ARCHIVE"); rec.setMoveCount(5);
+        rec.getParticipants().add(new GameRecord.Participant("p1", "甲", 1, "WIN", false, 1200, 1200, 0));
+        rec.getParticipants().add(new GameRecord.Participant("p2", "乙", 2, "LOSE", false, 1200, 1200, 0));
+        rec.setMoveHistory(new java.util.ArrayList<>(List.of(
+                new int[]{1, 1, 9, 9, 1, 4, 5, 0}, new int[]{2, 0, 3, 3, 1, 3, 0, 0},
+                new int[]{1, 5, 9, 9, 1, 0, 0, 1}, new int[]{1, 4, 0, 9, 1, 0, 0, 5},
+                new int[]{2, 3, 3, 6, 1, 0, 0, 0})));
+        List<List<int[]>> effects = new java.util.ArrayList<>();
+        for (int i = 0; i < 5; i++) effects.add(new java.util.ArrayList<>());
+        effects.get(4).add(new int[]{1, 5, 9, 9, 1, 4, 5, 1});
+        effects.get(4).add(new int[]{2, 3, 7, 7, 1, 3, 0, 0});
+        rec.setMoveEffects(effects);
+        GameRecord.DiceRaceSeat revealed1 = new GameRecord.DiceRaceSeat(1, true, 1, 4, 5, 9,
+                -1, 0, 0, 0, 0, true);
+        GameRecord.DiceRaceSeat revealed2 = new GameRecord.DiceRaceSeat(2, true, 0, 3, 0, 3,
+                -1, 0, 0, 0, 0, true);
+        GameRecord.DiceRaceSeat settled1 = new GameRecord.DiceRaceSeat(1, true, 1, 4, 5, 0,
+                5, 1, 9, 9, 1, false);
+        GameRecord.DiceRaceSeat settled2 = new GameRecord.DiceRaceSeat(2, true, 0, 3, 0, 0,
+                3, 0, 3, 3, 1, true);
+        rec.setDiceRaceReplay(new GameRecord.DiceRaceReplaySnapshot(List.of(new GameRecord.DiceRaceRound(
+                1, 2, List.of(revealed1, revealed2), 5, List.of(settled1, settled2))),
+                List.of(settled1, settled2)));
+        svc.saveAsync(rec); svc.flushForTest();
+
+        GameRecord loaded = svc.getRecord(rec.getId());
+        assertEquals(1, loaded.getDiceRaceReplay().getRounds().size());
+        assertEquals(4, loaded.getDiceRaceReplay().getRounds().get(0).getRevealedPlayers().get(0).getFirstDie());
+        GameRecord publicRecord = svc.getPublicRecord(rec.getId());
+        for (int[] move : publicRecord.getMoveHistory()) {
+            assertEquals(-2, move[1], "暗选策略和二次决定都由逐阶段快照按帧公开");
+            assertEquals(0, move[2]); assertEquals(0, move[3]);
+            assertEquals(0, move[5]); assertEquals(0, move[6]); assertEquals(0, move[7]);
+        }
+        assertEquals(5, loaded.getMoveEffects().size());
+        assertEquals(2, loaded.getMoveEffects().get(4).size(), "内部记录仍保留阶段结算 effects");
+        assertEquals(5, publicRecord.getMoveEffects().size(), "公开 effects 保留行动对齐");
+        assertTrue(publicRecord.getMoveEffects().stream().allMatch(List::isEmpty),
+                "骰子竞速 effects 不得泄漏原始行动行、骰点或结算分");
+        assertEquals(4, publicRecord.getDiceRaceReplay().getRounds().get(0).getRevealedPlayers().get(0).getFirstDie());
+        publicRecord.getDiceRaceReplay().getRounds().get(0).getRevealedPlayers().get(0).setFirstDie(1);
+        assertEquals(4, svc.getPublicRecord(rec.getId()).getDiceRaceReplay().getRounds().get(0).getRevealedPlayers().get(0).getFirstDie());
+    }
+
+    @Test
     void indexReloadsFromDisk() throws Exception {
         Path dir = Files.createTempDirectory("record-reload");
         GameRecordService first = new GameRecordService(dir);

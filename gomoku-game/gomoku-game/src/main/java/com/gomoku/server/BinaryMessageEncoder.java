@@ -64,6 +64,10 @@ public class BinaryMessageEncoder extends MessageToMessageEncoder<Object> {
 
     private BinaryWebSocketFrame encodeGameMessage(ChannelHandlerContext ctx, GameMessage msg) {
         byte typeCode = msg.getType() == null ? 0 : encodeType(msg.getType());
+        // PING is a client-direction v1 request. Its application-level ack is
+        // intentionally JSON because the browser response codec only accepts
+        // server-direction type codes (>= ROOM_LIST).
+        if (msg.getType() == GameMessage.Type.PING) return null;
         if (typeCode == 0 || msg.getGuestToken() != null || msg.getActionVersion() != null
                 || msg.getAction() != -1 || msg.getHandIndices() != null
                 || msg.getTargetSide() != 0 || msg.getTargetIndex() != -1

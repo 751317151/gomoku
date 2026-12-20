@@ -257,6 +257,16 @@ class GameServerSessionSecurityTest {
         assertFalse(messages(original).stream().anyMatch(m -> "AUTH_EXPIRED".equals(m.getData())));
     }
 
+    @Test void pingReceivesApplicationHeartbeatAck() {
+        Map<String, String> identity = guests.issue();
+        EmbeddedChannel original = channel();
+        seat(original, identity);
+        messages(original);
+        send(original, new GameMessage(GameMessage.Type.PING));
+        assertTrue(messages(original).stream().anyMatch(m -> m.getType() == GameMessage.Type.PING));
+        assertTrue(original.isActive());
+    }
+
     @Test void bannedIdentityCannotBypassHallBanThroughReconnect() {
         Map<String, String> identity = guests.issue();
         EmbeddedChannel original = channel();

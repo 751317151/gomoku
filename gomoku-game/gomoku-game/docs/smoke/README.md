@@ -1,5 +1,220 @@
 # 端到端冒烟脚本（真实 WebSocket 对局）
 
+## 原生对话框模态语义补齐 v235
+
+邀请和复盘使用原生 dialog，现显式带 aria-modal=true；现有邀请/复盘键盘与生命周期套件继续覆盖焦点、Escape 和关闭后还焦。缓存为 v235 / gomoku-shell-v167。
+## 登录页签键盘语义 v234
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-account-focus.mjs。账号专项 **16/16**：检查登录页签 role=tab/aria-selected、右方向键切换、Home 定位、账号安全/找回/恢复码弹窗焦点和 Escape 行为。缓存为 v234 / gomoku-shell-v166。
+## 难度套牌选择状态语义 v233
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-difficulty-focus.mjs。隔离 JAR + 真实 Chrome **11/11**：验证难度默认选中、困难选择和卡牌快攻套牌同步 aria-pressed；缓存为 v233 / gomoku-shell-v165。
+## 21 点结算结果类型收紧 v232
+
+从应用目录运行 npm run build:frontend、mvn -q -DskipTests package，再执行现有 21 点浏览器套件。每席 result 仅接受 -1/0/1，异常结果会清空损坏视图；缓存为 v232 / gomoku-shell-v164。
+## 21 点牌面字段类型收紧 v231
+
+从应用目录运行 npm run build:frontend、mvn -q -DskipTests package，再执行现有 21 点浏览器套件。公开牌面 rank 为 1–13、suit 为 0–3，庄家暗牌仍只要求 hidden/label；缓存为 v231 / gomoku-shell-v163。
+## 排行榜字段类型收紧 v230
+
+从应用目录运行 npm run build:frontend、mvn -q -DskipTests package，再执行现有 smoke-ui-leaderboard.mjs。排行榜名称/好友码/段位和 ELO/胜场/局数/赛季分字段进入严格类型与运行时校验，错误结构仍显示失败状态。真实排行榜 Chrome 回归 34/34；缓存为 v230 / gomoku-shell-v162。
+
+## 比大小牌值类型收紧 v229
+
+从应用目录运行 npm run build:frontend、mvn -q -DskipTests package，再执行现有比大小浏览器套件。手牌与暗选牌限定 1–10，未选 -1、王牌翻倍有效值上限 20；缓存为 v229 / gomoku-shell-v161。
+## 战舰海图单元类型收紧 v228
+
+从应用目录运行 npm run build:frontend、mvn -q -DskipTests package，再执行现有战舰协议/浏览器套件。海图单元限定为 -1 到 4，覆盖海面、舰只下标、命中和落空编码；旧字段缺省兼容。缓存为 v228 / gomoku-shell-v160。
+## 骰盅吹牛骰面类型收紧 v227
+
+从应用目录运行 npm run build:frontend、mvn -q -DskipTests package，再执行现有骰盅吹牛协议/浏览器套件。私有骰与开盅结果骰面使用 1–6 类型，越界值仍被视为损坏；缓存为 v227 / gomoku-shell-v159。
+## 公开历史字段类型收紧 v226
+
+从应用目录运行 npm run build:frontend、mvn -q -DskipTests package，再执行现有 smoke-ui-history.mjs。公开历史 AI/计分字段以及胜者/套牌字段进入严格类型和运行时校验；缺省旧字段继续兼容，错误结构仍显示失败状态。缓存为 v226 / gomoku-shell-v158。
+## 战舰隐藏视图字段收紧 v225
+
+从应用目录运行 npm run build:frontend、mvn -q -DskipTests package，再执行现有战舰浏览器套件。sunkShips 现在是可选五位布尔数组；缺省旧字段继续显示“未知”，非布尔数组不会泄漏舰位状态。缓存为 v225 / gomoku-shell-v157。
+## 人机难度弹窗键盘焦点管理 v224
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-difficulty-focus.mjs。隔离 JAR + 真实 Chrome **8/8**：检查难度 dialog 语义、默认难度焦点、Tab/Shift+Tab、Escape 取消还焦、选择困难后单次回调关闭，以及浏览器无脚本错误。缓存为 v224 / gomoku-shell-v156。
+## 玩家名片背景滚动隔离 v223
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-profile-scroll.mjs。隔离 JAR + 真实 Chrome **2/2**：检查玩家名片 dialog 打开时锁定背景滚动，Escape 关闭后恢复入口焦点和背景滚动。缓存为 v223 / gomoku-shell-v155。
+## 终局结算层焦点循环 v222
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-gameover-focus.mjs。隔离 JAR + 真实 Chrome **6/6**：检查终局 dialog 语义、首个出口初始焦点、Tab/Shift+Tab 结算按钮循环、Escape 关闭并回到棋盘、背景滚动释放及浏览器无脚本错误。缓存为 v222 / gomoku-shell-v154。
+
+## 终局结算层键盘焦点管理 v221
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-gameover-focus.mjs。隔离 JAR + 真实 Chrome **5/5**：检查终局 dialog 语义、首个出口初始焦点、Tab/Shift+Tab 结算按钮循环、Escape 关闭并回到棋盘、背景滚动释放。缓存为 v221 / gomoku-shell-v153。
+
+## 治理后台键盘焦点管理 v220
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-admin-focus.mjs。隔离 JAR + 真实 Chrome **7/7**：检查治理后台 dialog 语义、关闭按钮初始焦点、Tab/Shift+Tab 循环、Escape/遮罩关闭、背景滚动隔离和入口还焦，并确认浏览器无脚本/控制台错误。完整项目门禁为 **127 类 / 1,182 项 Java 零失败、错误、跳过**。缓存为 v220 / gomoku-shell-v152。
+
+## 账号安全焦点循环与 Escape 关闭 v219
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-account-focus.mjs。隔离 JAR + 真实 Chrome **11/11**：检查账号安全初始焦点、反向/正向 Tab、Escape 关闭和还焦、密码找回焦点、恢复码弹窗键盘操作，以及背景滚动释放。缓存为 v219 / gomoku-shell-v151。
+
+## 账号安全弹窗键盘焦点管理 v218
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-account-security.mjs。账号安全真实 Chrome 回归新增初始焦点、Shift+Tab 回关闭按钮、Tab 回当前密码、Escape 关闭和背景滚动释放断言。缓存为 v218 / gomoku-shell-v150。
+
+## 举报表单键盘焦点管理 v217
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-report-focus.mjs。隔离 JAR + 真实 Chrome **10/10**：检查举报表单 dialog 语义、对象选择初始焦点、Tab/Shift+Tab 循环、Escape/遮罩关闭、背景滚动隔离和入口焦点恢复。完整项目门禁为 **127 类 / 1,182 项 Java 零失败、错误、跳过**。缓存为 v217 / gomoku-shell-v149。
+
+## 好友私聊键盘焦点管理 v216
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-dm-focus.mjs。隔离 JAR + 真实 Chrome **8/8**：检查私聊 dialog 语义、输入框初始焦点、Tab/Shift+Tab 循环、Escape/遮罩关闭、背景滚动隔离和入口焦点恢复。完整项目门禁为 **127 类 / 1,182 项 Java 零失败、错误、跳过**。缓存为 v216 / gomoku-shell-v148。
+
+## 成就墙焦点与异步状态保护 v215
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-achievement-focus.mjs。隔离 JAR + 真实 Chrome **9/9**：检查成就墙 dialog 语义、背景滚动隔离、关闭按钮初始焦点、Tab/Shift+Tab、Escape/还焦，以及身份令牌变化后迟到 API 响应不会覆盖当前数据。完整项目门禁为 **127 类 / 1,182 项 Java 零失败、错误、跳过**。缓存为 v215 / gomoku-shell-v147。
+
+## 确认弹窗键盘焦点管理 v214
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-confirm-dialog.mjs。隔离 JAR + 真实 Chrome **12/12**：检查 alertdialog 名称、认输确认默认聚焦取消、Tab/Shift+Tab 双向循环、Escape 取消、确定按钮实际触发一次操作并还焦，以及单按钮提示的键盘操作。最终 JAR 的真实结算交互回归 **10/10**。缓存为 v214 / gomoku-shell-v146。
+
+## 画布棋盘键盘操作 v213
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-board-keyboard.mjs。隔离 JAR + 真实 Chrome **10/10**：检查 11 款画布棋盘键盘网格/坐标映射、飞行棋有效路径、HTML 牌桌隐藏画布焦点、Tab/Shift+Tab、方向键坐标播报，以及五子棋空格和四子棋 Enter 通过真实 WebSocket 落子。另验房内复盘 **29/29**、生产房内复盘函数烟测 **93/93**、飞行棋烟测 **40/40**、规则/引导/Service Worker **18/18**、点格棋桌面/手机 **31/31**。完整项目门禁为 **127 类 / 1,182 项 Java 零失败、错误、跳过**。缓存为 v213 / gomoku-shell-v145。
+
+## 玩法规则弹窗键盘焦点循环 v212
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-onboarding.mjs。隔离 JAR + 真实 Chrome 专项 **18/18**：验证 Service Worker Cache Storage 含大厅战绩脚本，以及新手引导和规则弹窗焦点操作。点格棋隔离 JAR + 桌面/390px Chrome 专项 **31/31**，确认手机触摸每手只发送一条 MOVE。项目门禁的静态资源覆盖规则通过。缓存为 v212 / gomoku-shell-v144。
+
+## 卡牌首回合视图、键盘出牌与草稿隐私 v211
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-card-drafts.mjs。隔离 Chrome + WebSocket 真实双人建局，验证首手 3 mana / 2 maxMana 的本人牌面、对手手牌裁剪、键盘 Tab/Enter 真实出牌、目标/攻击过期草稿失效和视角越权快照清理；CardBattleEngineTest 通过，浏览器无脚本异常。缓存为 v211 / gomoku-shell-v143。
+
+## 卡牌手牌键盘与草稿隐私 v210
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-card-drafts.mjs。隔离 Chrome + WebSocket 真实创建双人卡牌局，检查本人手牌按钮可聚焦并由 Enter 触发服务端接受的出牌；同时验证同下标过期目标/攻击草稿失效、观战或对手视角私牌越权清理，及目标标记。缓存为 v210 / gomoku-shell-v142。
+
+## 卡牌私有视图与目标草稿恢复 v209
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-card-drafts.mjs。最终 JAR 隔离 Chrome 专项 7/7 验证合法火球目标、行动/手牌/场面变化后清理旧法术目标与攻击者、观战或对手视角出现手牌字段时清除整张牌桌和有效视图恢复；CardBattleEngineTest 通过，浏览器无脚本异常。缓存为 v209 / gomoku-shell-v141。
+
+## RPG 战士/技能异常态恢复 v208
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-rpg.mjs。最终 JAR 隔离 Chrome + WebSocket 专项 6/6：创建真实双人 RPG 房并提交技能，随后注入损坏行动字段，确认旧战士/技能 UI 清空并在有效快照恢复后重建；页面无脚本异常。RpgBattleEngineTest 通过，缓存为 v208 / gomoku-shell-v140。
+
+## 卡牌目标/攻击过期草稿 v207
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-card-drafts.mjs。隔离 Chrome 专项验证合法火球目标高亮、行动版本变化后同下标新牌不会沿用旧目标、场面变化后清除旧攻击者并允许重选；浏览器无脚本异常。缓存为 v207 / gomoku-shell-v139。
+
+## 取石子堆选择与异常快照恢复 v206
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-nim.mjs。隔离 Chrome + WebSocket 专项 7/7：真实双人房选堆取子、行动版本/公开堆变化清除旧选中、损坏快照清空牌面与按钮、恢复有效状态后保持对手回合不可操作；NimBattleEngineTest 通过。缓存为 v206 / gomoku-shell-v138。
+
+## 答题快照隐私与异常态 v205
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-quiz.mjs。隔离 Chrome 专项 6/6 检查正常四选项、未揭晓答案/对手选择泄漏时清空题面、损坏选项清理、有效快照恢复以及揭晓后的正确/本人错误标记；浏览器无脚本异常。`QuizBattleEngineTest` 和 `QuizAITest` 也通过。缓存为 v205 / gomoku-shell-v137。
+
+## 斗地主行动版本与快照恢复 v204
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-doudizhu-isolated.mjs。完整隔离套件 7/7 通过；真实 Chrome 渲染夹具确认同样牌下标遇到新 actionVersion 会清空旧选牌，同时校验旧可选提示字段、损坏私牌快照清理、有效快照恢复和手机布局。缓存为 v204 / gomoku-shell-v136。
+
+## 斗地主快照异常态与重发牌恢复 v203
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-doudizhu-isolated.mjs。最终 JAR 完整隔离 UI/重发牌网络套件 7/7：真实困难人机出牌、两次重发完整终局、第500手判和、过期/终局请求拒绝，以及损坏手牌快照清空旧牌桌后恢复有效状态；浏览器无脚本异常。缓存为 v203 / gomoku-shell-v135。
+
+## 炸弹猫快照异常态与手机交互 v202
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-bomb-cat.mjs。最终 JAR 的真实桌面/390px Chrome + WebSocket 专项 9/9：覆盖偷牌目标、Escape 取消、局面版本失效、损坏快照清理旧手牌/目标及有效快照恢复；页面无脚本异常或控制台错误。缓存为 v202 / gomoku-shell-v134。
+
+## 应用层心跳回执与半开连接回归 v201
+
+从应用目录运行 mvn -q -DskipTests package，再执行 smoke-ui-reconnect-security.mjs 的隔离服务套件。最终 JAR 默认 JSON 回归 21/21，设置 BINARY_RESPONSES=1 回归 22/22；两者均检查应用层 PING 回执、半开连接恢复、刷新续局、离线暂停、凭证轮换、继续走棋和浏览器错误为零。静态缓存为 v201 / gomoku-shell-v133。
+
+## 骰子竞速与宝石拍卖快照异常态 v200
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-dice-gem-replays-isolated.mjs。隔离服务和 Chrome 按序执行骰子竞速 WebSocket/UI（27/27、30/30）与宝石拍卖 WebSocket/UI（28/28、27/27）；UI 用损坏快照确认旧面板与操作被清空，并验证收到有效状态后恢复。四个专项均无浏览器脚本或控制台错误，缓存为 v200 / gomoku-shell-v132。
+
+## 隐藏信息视图校验与异常态回归 v199
+
+从应用目录运行 npm run typecheck:frontend、npm run build:frontend、mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-battleship-isolated.mjs。海战真实双浏览器专项覆盖秘密布舰、射击、终局、旧响应缺少逐舰字段时的未知态和 390px 布局。
+
+骰盅吹牛脚本由隔离服务驱动，当前仓库保留 smoke-ui-liars-dice.mjs 作为真实浏览器套件，覆盖私骰隐私、叫注/开盅、观战、淘汰、移动端和损坏视图回退。两套专项均检查脚本/控制台错误，静态缓存为 v199 / gomoku-shell-v131。
+
+## 隐藏信息玩法 TypeScript 回归 v198
+
+从应用目录运行 `npm run typecheck:frontend`、`npm run build:frontend` 并打包当前 JAR，再执行 `smoke-ui-battleship-isolated.mjs` 和 `smoke-ui-liars-dice.mjs`。两套脚本覆盖秘密布舰/射击、叫注/开盅、旁观隐私、重连、终局和 390px 交互。静态缓存为 `?v=198` / `gomoku-shell-v130`。
+
+## 协议编解码器 TypeScript 回归 v197
+
+从应用目录运行 `npm run typecheck:frontend`、`npm run build:frontend`，再执行 `node docs/smoke/smoke-protocol-codec.mjs`。codec 回归 **23/23**，覆盖 JSON 回退、UTF-8/可空字段、64KB 限制、截断帧、错误 magic/版本、旧扩展字段兼容和异常帧安全拒绝。完整项目门禁为 **127 类 / 1,180 项 Java**，失败、错误与跳过均为 0。静态缓存为 `?v=197` / `gomoku-shell-v129`。
+
+## 21 点牌桌 TypeScript 回归 v196
+
+从应用目录运行 `npm run build:frontend`、`mvn -q -DskipTests package`，再执行 `node --max-old-space-size=128 docs/smoke/smoke-ui-blackjack.mjs`。真实回归 **34/34**，覆盖四席/八席庄家暗牌、软点数、要牌/停牌、超时同动作重试、重连、离场、观战、独立存档复盘和 1280/390/320px 布局。静态缓存为 `?v=196` / `gomoku-shell-v128`。
+
+## 比大小 TypeScript 迁移回归 v195
+
+从应用目录运行 `npm run build:frontend`、`mvn -q -DskipTests package`，再执行 `node --max-old-space-size=128 docs/smoke/smoke-ui-high-card.mjs`。真实多席回归 **34/34**，覆盖 4/8 人同时暗选、王牌、键盘草稿与取消、超时重试、重连、观战隐私、自然结算、存档回放与 1280/390/320px 牌桌布局；页面无脚本或控制台错误。静态缓存为 `?v=195` / `gomoku-shell-v127`。
+
+## 账号模块严格 TypeScript 回归 v194
+
+从根目录运行 `npm run typecheck:frontend`、`npm run build:frontend`，打包当前 JAR 后执行 `node --max-old-space-size=128 docs/smoke/smoke-ui-account-security-isolated.mjs`。账号源码已移除 `@ts-nocheck` 和显式 `any`。同一隔离 JAR 运行 `smoke-ui-reconnect-security.mjs` 后，账号安全 **36/36**、原房续局 **20/20**；完整项目门禁 **127 类 / 1,180 项 Java**零失败、错误或跳过。静态缓存为 `?v=194` / `gomoku-shell-v126`。
+
+## 账号安全 TypeScript 回归 v193
+
+从应用目录运行 `npm run build:frontend`、`mvn -q -DskipTests package`，再执行 `node --max-old-space-size=128 docs/smoke/smoke-ui-account-security-isolated.mjs`。真实账号安全回归 **36/36**，覆盖注册、一次性恢复码、改密、旧凭证撤销、恢复码轮换、密码找回、恢复原局、弹层层级、390px 布局和 44px 操作。完整项目门禁为 **127 类 / 1,180 项 Java**，失败、错误与跳过均为 0。静态缓存为 `?v=193` / `gomoku-shell-v125`。
+
+## 大厅视觉兼容性回归 v192
+
+从应用目录运行 `npm run build:frontend`、`mvn -q -DskipTests package`，再运行 `node --max-old-space-size=128 docs/smoke/smoke-ui-game-library.mjs`。真实玩法库回归 **40/40**，覆盖 1280/390/320px 布局、44px 控件、卡片层级和筛选后真实 UNO 开局。静态缓存为 `?v=192` / `gomoku-shell-v124`。
+
+## 等待房和邀请模块 TypeScript 回归 v191
+
+从应用目录执行 `npm run build:frontend` 和 `mvn -q -DskipTests package`，再运行 `node --max-old-space-size=128 docs/smoke/smoke-ui-waiting.mjs`。真实回归 **40/40**，覆盖邀请生成/复制/系统分享、断线重连、观众补位拒绝、电脑逐席确认、低人口等待提示、真实多人开局以及桌面和手机布局。完整项目门禁为 **127 类 / 1,180 项 Java**，失败、错误与跳过均为 0。静态缓存为 `?v=191` / `gomoku-shell-v123`。
+
+## 个人战绩与最近对局 TypeScript 回归 v190
+
+从应用目录先执行 `mvn -q -DskipTests package`，再运行 `node --max-old-space-size=128 docs/smoke/smoke-ui-history.mjs`。真实回归 **44/44**，覆盖自然九手计分、当前身份个人战绩、公开对局、Enter/Space 打开已落盘复盘、套牌筛选、迟到请求隔离、取消、失败/重试、401/403 清理、12 秒超时及 1280/390/320px 布局。静态缓存为 `?v=190` / `gomoku-shell-v122`。
+
+## 排行榜 TypeScript 迁移回归 v189
+
+从应用目录先执行 `mvn -q -DskipTests package`，再运行 `node --max-old-space-size=128 docs/smoke/smoke-ui-leaderboard.mjs`。真实浏览器回归 **34/34**，覆盖 ELO、周榜、赛季榜、玩法筛选、名片、赛季称号、真实对局后榜单更新、迟到响应、取消、12 秒超时、失败、空榜、重试、个人战绩与套牌上下文隔离，以及 1280/390/320px 布局。完整项目门禁为 **127 类 / 1,180 项 Java**，失败、错误与跳过均为 0。静态缓存为 `?v=189` / `gomoku-shell-v121`。
+
+## 大厅窄屏布局与玩法库浏览器回归 v188
+
+从应用目录先执行 `mvn -q -DskipTests package`，再运行 `node --max-old-space-size=128 docs/smoke/smoke-ui-game-library.mjs`。脚本覆盖搜索、收藏、跨标签同步、存储异常、键盘焦点、1280/390/320px 无横向溢出、44px 控件、卡片遮挡和筛选后真实双人 UNO 开局，最终 **40/40** 通过。320px 使用固定宽度模拟验证 CSS 断点，页面无脚本或控制台错误。静态缓存为 `?v=188` / `gomoku-shell-v120`。
+
+## 大厅视觉与玩法目录 v187
+
+从仓库根目录运行 `npm ci --no-audit --no-fund --ignore-scripts`，再执行 `npm run typecheck:frontend`、`npm run build:frontend`；玩法目录纯逻辑回归为 `node gomoku-game/gomoku-game/docs/smoke/smoke-game-library.mjs`（15/15）。页面继续由 Spring Boot 静态资源提供，TypeScript 仅作为增量源码和编译入口，不要求先引入前端框架。完整项目门禁还会自动执行同一构建步骤，静态缓存初始为 `?v=187` / `gomoku-shell-v119`，浏览器回归在 v188 条目记录。
+
+## 多人重开与离场反馈 v186
+
+在应用目录运行 `mvn -q -DskipTests package`，再用独立数据目录启动 JAR（HTTP `19000`、WebSocket `19001`），以专用 Chrome profile 启动 CDP `9345`，执行 `node docs/smoke/smoke-ui-rematch.mjs`。可用 `APP_URL`、`API_BASE`、`WS_URL`、`CDP_PORT` 和 `OUT_DIR` 覆盖默认地址及截图目录；勿连接生产服务或复用日常 Chrome profile。
+
+最终包真实双浏览器/390px 回归 **21/21**：准备、撤回、倒计时、双方确认再开、对手离开后禁用重开与大厅提示、旧客户端请求拒绝；浏览器无脚本或控制台错误。首跑发现尺寸断言统计了隐藏的“匹配下一局”按钮，改为仅检查可见操作后完整重跑通过。缓存为 `?v=186` / `gomoku-shell-v118`；JAR SHA-256 `9E096D76BAFC2E8B547DF6C4B87B74EE0FBA63A0B50603D6F6434392BF476520`，截图与隔离运行目录位于 `target/ui-rematch-v186-validation/`。
+
+## 公开复盘分享与匿名落地 v185
+
+在应用目录先执行 `mvn -q -DskipTests package`，再运行：
+
+~~~powershell
+node docs/smoke/smoke-record-replay-empty.mjs
+node --max-old-space-size=128 docs/smoke/smoke-ui-replay-sharing.mjs
+node --max-old-space-size=128 docs/smoke/smoke-ui-replay-controls.mjs
+~~~
+
+生产复盘回归 **74/74**。真实 Chrome 分享专项 **21/21**，覆盖键盘焦点管理、当前帧分享、独立匿名会话、复制失败回退、390px布局、失效记录、请求重试/取消及迟到响应；复盘控件专项 **37/37**。独立隔离页面无需游客或账号凭证，棋盘以真实历史的棋子位置、颜色和最后落子标记核对。缓存为 `?v=185` / `gomoku-shell-v117`；证据默认写入 `target/` 下独立目录，可用 `JAR_PATH` 和 `OUT_DIR` 指定。
+
+## 骰子竞速与宝石拍卖公开存档复盘 v184
+
+从应用目录运行 `node docs/smoke/smoke-record-replay-empty.mjs`。生产复盘回归 **70/70**，覆盖按轮跳转、回退隐藏后续揭晓、骰子两阶段结果、宝石拍卖结算和旧档回退。缓存为 `?v=184` / `gomoku-shell-v116`。
+
+~~~powershell
+mvn -q -DskipTests package
+node docs/smoke/smoke-dice-gem-replays-isolated.mjs
+~~~
+
+未设置外部服务 URL 或 CDP 端口时，脚本自行启动本机隔离服务与 Chrome，顺序执行两种玩法的真实 WebSocket 与浏览器测试，覆盖公开归档核对、退赛、重开及390px触摸跳轮。最终包的四组专项 **107/107**，无浏览器或控制台错误；日志与截图保存在 `target/v184-dice-gem-replays-r2/`。完整项目门禁通过（127类 / 1,179项Java）；详细结果与包哈希见根目录 `PROGRESS.md`。默认 JAR 为 `target/gomoku-game-1.0-SNAPSHOT.jar`，可用 `JAR_PATH` 指定冻结包，用 `OUT_DIR` 指定新的日志与截图目录。
+
 ## 比大小公开存档独立牌桌复盘 v183
 
 运行 `node docs/smoke/smoke-record-replay-empty.mjs`。生产复盘回归覆盖完整轮揭晓、未完成轮暗选脱敏、弃权后的历史重建、旧记录兼容和复盘交互；归档快照只包含已完成轮次，公开详情继续脱敏原始暗选牌值及王牌标记。当前回归 **64/64**。静态资源缓存为 ?v=183 / gomoku-shell-v115。
@@ -539,7 +754,12 @@ java -jar target/gomoku-game-1.0-SNAPSHOT.jar --server.port=19000 --netty.port=1
 
 | 脚本 | 验证内容 | 断言要点 |
 |------|---------|---------|
+| smoke-ui-report-focus.mjs | 举报表单键盘焦点（真实 Chrome） | dialog 语义、对象选择初始焦点、Tab/Shift+Tab 循环、Escape/遮罩关闭、背景滚动隔离、入口还焦 |
+| smoke-ui-dm-focus.mjs | 好友私聊键盘焦点（真实 Chrome） | dialog 语义、输入框初始焦点、Tab/Shift+Tab 循环、Escape/遮罩关闭、背景滚动隔离、入口还焦 |
+| smoke-ui-achievement-focus.mjs | 成就墙键盘焦点与异步身份保护（真实 Chrome） | dialog 语义、焦点循环、Escape/遮罩关闭、背景滚动隔离、打开位置还焦、迟到身份响应丢弃 |
+| smoke-ui-confirm-dialog.mjs | 认输与消息确认框可访问性（真实 Chrome） | alertdialog 名称、破坏性确认默认聚焦取消、Tab/Shift+Tab 循环、Escape 取消/关闭、确定动作触发与打开位置还焦 |
 | smoke-ui-battleship-isolated.mjs | 战舰逐舰状态完整实玩（自动隔离服务与 Chrome） | 双浏览器真实布舰及 33 次射击；逐舰待部署/已部署/在航/已沉、视角隐私、未知旧字段、终局揭舰、390px 手机布局；可用 JAR_PATH / JAVA_BIN / CHROME_BIN / OUT_DIR |
+| smoke-ui-board-keyboard.mjs | 画布棋盘键盘导航（真实 Chrome） | 覆盖 11 款棋盘模块坐标映射、飞行棋有效路径、焦点标记、屏幕阅读器坐标播报、HTML 牌桌焦点隔离、真实 Tab/Shift+Tab 与五子棋/四子棋键盘落子 |
 | smoke-ui-onboarding.mjs | 新手引导入门玩法选择、可访问性与焦点循环（真实 Chrome） | 三款入门玩法选择、aria-pressed 状态、初始焦点、Tab/Shift+Tab 焦点循环、Escape/遮罩关闭与触发按钮焦点恢复、沿用所选玩法进入人机、首次已读状态、390px 无横向溢出与 ≥44px 触控；默认自启隔离服务/Chrome，支持 JAR_PATH / JAVA_BIN / CHROME_BIN / OUT_DIR 或 APP_URL / REST_URL / WS_URL |
 | `smoke-ui-history.mjs` | 个人累计战绩、公开最近对局与异常恢复（真实 Chrome） | 默认自启隔离打包服务/Chrome；真实九手完局、身份累计一胜、Enter/Space 打开落盘复盘；再以受控响应测试 HTTP/JSON/结构错误、取消与 12 秒超时、重试、保留成功数据、首次失败、玩法/套牌/身份乱序、注销清理及返回大厅强制取新快照。1280/390/320px 控件和布局、320px 错误截图。详见下方 v125 说明 |
 | `smoke-game-library.mjs` | 玩法搜索/收藏纯逻辑（无需服务端） | 24 种注册顺序、分类全覆盖（含战舰）、中文/别名/英文和全角搜索、三重过滤、损坏与非法收藏校验、去重与不修改调用者数据；15 项断言纳入项目默认门禁 |

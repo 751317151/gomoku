@@ -1,5 +1,6 @@
 .idea
 target
+/node_modules/
 
 # 运行时数据（ELO 积分存储 / 对局记录）
 data/

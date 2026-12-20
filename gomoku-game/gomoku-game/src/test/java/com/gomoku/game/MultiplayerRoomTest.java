@@ -92,6 +92,37 @@ class MultiplayerRoomTest {
         } finally { clear(room); }
     }
 
+    @Test void rematchWaitIsClearedAndRejectedWhenOpponentLeavesFinishedRoom() {
+        GameRoom room = new GameRoom("ROOM-REMATCH-LEFT", GameType.GOMOKU, true, 2);
+        Player first = player(1);
+        Player second = player(2);
+        try {
+            assertTrue(room.addPlayer(first));
+            assertTrue(room.addPlayer(second));
+            room.surrender(second);
+            room.requestRestart(first);
+            assertEquals(1, room.getRestartVoteCount());
+
+            room.removePlayer(second);
+            assertEquals(0, room.getRestartVoteCount(), "离场后应取消无法完成的准备请求");
+            assertEquals(0L, room.getRematchDeadline());
+
+            room.requestRestart(first);
+            assertEquals(0, room.getRestartVoteCount(), "缺席位时不应记录无法完成的准备");
+            assertEquals(0L, room.getRematchDeadline(), "缺席位时不应启动倒计时");
+            assertEquals(GameRoom.State.FINISHED, room.getState());
+            com.gomoku.model.GameMessage unavailable = waitMessage(first,
+                    com.gomoku.model.GameMessage.Type.RESTART_REQUEST, "人数不足", 1000);
+            assertNotNull(unavailable, "应解释原房间无法重开");
+            assertTrue(unavailable.getData().contains("\"canRematch\":false"), unavailable.getData());
+            assertFalse(unavailable.getData().contains("\"pending\":true"), unavailable.getData());
+        } finally {
+            room.notifyShutdown();
+            ((EmbeddedChannel) first.getConnection()).finishAndReleaseAll();
+            ((EmbeddedChannel) second.getConnection()).finishAndReleaseAll();
+        }
+    }
+
     @Test void rematchTimeoutClearsWaitWithoutStartingGame() throws Exception {
         GameRoom room = new GameRoom("ROOM-REMATCH-TIMEOUT", GameType.GOMOKU, true, 2);
         Player first = player(1);

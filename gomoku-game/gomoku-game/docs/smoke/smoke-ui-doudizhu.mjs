@@ -264,7 +264,17 @@ class Cdp {
     const overHint = await cdp.eval(`(()=>{rpgView.bidding=false;rpgView.over=true;renderDoudizhuPanel();
       return {text:document.getElementById('ddz-hint').textContent,disabled:document.getElementById('ddz-pass').disabled};})()`);
     check('渲染边界：终局不展示过牌建议', overHint.text.includes('本局已结束') && overHint.disabled, overHint);
-    evidence.renderFixtures = { passHint, passLayout, fallback, wrongType, inactive, biddingHint, overHint };
+    const selectionReset = await cdp.eval('(()=>{rpgView=window.__ddzActualView;renderDoudizhuPanel();doudizhuSelected=new Set([0]);renderDoudizhuPanel();const before=[...document.querySelectorAll("#ddz-hand .doudizhu-card.is-selected")].length;const old=actionVersion;actionVersion=String(actionVersion)+":next";renderDoudizhuPanel();const after=doudizhuSelected.size;actionVersion=old;renderDoudizhuPanel();return {before,after,selected:doudizhuSelected.size};})()');
+    check('渲染边界：同样牌下标遇到新行动版本会清除旧选牌', selectionReset.before === 1
+      && selectionReset.after === 0 && selectionReset.selected === 0, selectionReset);
+    const damaged = await cdp.eval('(()=>{const actual=window.__ddzActualView;rpgView={...actual,players:actual.players.map(player=>player.side===myStone?{...player,hand:[{index:999,value:17,label:"大王"}]}:player)};renderDoudizhuPanel();return {status:document.getElementById("ddz-status").textContent,cards:document.querySelectorAll("#ddz-hand .doudizhu-card").length,players:document.querySelectorAll("#ddz-players .doudizhu-player").length,bidsHidden:document.getElementById("ddz-bids").hidden,playDisabled:document.getElementById("ddz-play").disabled,passDisabled:document.getElementById("ddz-pass").disabled,hintDisabled:document.getElementById("ddz-hint-btn").disabled};})()');
+    check('渲染边界：手牌数量不符时清除旧牌桌与操作', damaged.status === '等待牌桌状态…'
+      && damaged.cards === 0 && damaged.players === 0 && damaged.bidsHidden
+      && damaged.playDisabled && damaged.passDisabled && damaged.hintDisabled, damaged);
+    const recovered = await cdp.eval('(()=>{rpgView=window.__ddzActualView;renderDoudizhuPanel();return {status:document.getElementById("ddz-status").textContent,cards:document.querySelectorAll("#ddz-hand .doudizhu-card").length,ownHand:rpgView.players.find(player=>player.side===myStone)?.hand?.length};})()');
+    check('渲染边界：收到完整快照后恢复本人手牌视图', recovered.cards === recovered.ownHand
+      && recovered.cards > 0 && recovered.status !== '等待牌桌状态…', recovered);
+    evidence.renderFixtures = { passHint, passLayout, fallback, wrongType, inactive, biddingHint, overHint, selectionReset, damaged, recovered };
   } finally {
     await cdp.eval("if(window.__ddzActualView){rpgView=window.__ddzActualView;doudizhuSelected=window.__ddzActualSelection;delete window.__ddzActualView;delete window.__ddzActualSelection;renderDoudizhuPanel();}");
   }

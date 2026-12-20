@@ -3,6 +3,8 @@ import { withGameBrowser, until } from './lib/browser-harness.mjs';
 
 await withGameBrowser('ui-onboarding', async ({ browser, check, guest }) => {
   const page = await browser.page((await guest()).token);
+  await until(() => page.eval('(async()=>{if(!("serviceWorker" in navigator))return false;await navigator.serviceWorker.ready;const cache=await caches.open("gomoku-shell-v167");const response=await cache.match(location.origin+"/js/lobby-history.js?v=235");return response?.ok===true})()'), 'Service Worker预缓存大厅战绩脚本');
+  check('Service Worker实际缓存大厅战绩脚本', await page.eval('(async()=>{const cache=await caches.open("gomoku-shell-v167");return (await cache.match(location.origin+"/js/lobby-history.js?v=235"))?.ok===true})()'));
   await page.login('新手引导选择测试');
 
   await page.eval('showOnboarding();true');
@@ -47,4 +49,29 @@ await withGameBrowser('ui-onboarding', async ({ browser, check, guest }) => {
   await until(() => page.eval('!document.getElementById("onboard-overlay").classList.contains("show")'), '点击遮罩关闭引导');
   const backdrop = await page.eval('({focusIsTrigger:document.activeElement?.matches(' + JSON.stringify(trigger) + ')})');
   check('点击遮罩关闭引导并恢复触发按钮焦点', backdrop.focusIsTrigger, backdrop);
+
+  await page.eval('window.__rulesTrigger=document.activeElement;openRules("GOMOKU");true');
+  await until(() => page.eval('document.getElementById("rules-modal").classList.contains("show")&&document.activeElement.id==="rules-close"'), '打开玩法规则并聚焦关闭按钮');
+  await page.key('Tab', 'Tab', 9);
+  check('规则弹窗 Tab 到达可见的人机练习按钮', await page.eval('document.activeElement.id==="rules-solo"'));
+  await page.key('Tab', 'Tab', 9);
+  check('规则弹窗末项按 Tab 循环回关闭按钮', await page.eval('document.activeElement.id==="rules-close"'));
+  await page.key('Tab', 'Tab', 9, 8);
+  check('规则弹窗首项按 Shift+Tab 循环到末项', await page.eval('document.activeElement.id==="rules-solo"'));
+  await page.key('Tab', 'Tab', 9, 8);
+  check('规则弹窗 Shift+Tab 留在可见控件范围', await page.eval('document.activeElement.id==="rules-close"'));
+  await page.key('Escape', 'Escape', 27);
+  await until(() => page.eval('!document.getElementById("rules-modal").classList.contains("show")'), 'Escape关闭玩法规则');
+  check('规则弹窗关闭后焦点返回打开前位置', await page.eval('document.activeElement===window.__rulesTrigger'));
+
+  await page.eval('window.__rulesPreviousState=gameState;gameState="PLAYING";openRules("GOMOKU");true');
+  await until(() => page.eval('document.getElementById("rules-modal").classList.contains("show")&&document.activeElement.id==="rules-close"'), '对局中打开玩法规则');
+  check('对局中人机入口隐藏且规则弹窗仍可用', await page.eval('document.getElementById("rules-solo").style.display==="none"'));
+  await page.key('Tab', 'Tab', 9);
+  check('对局中隐藏人机入口不会被 Tab 聚焦', await page.eval('document.activeElement.id==="rules-close"'));
+  await page.key('Tab', 'Tab', 9, 8);
+  check('对局中隐藏人机入口不会被 Shift+Tab 聚焦', await page.eval('document.activeElement.id==="rules-close"'));
+  await page.key('Escape', 'Escape', 27);
+  await until(() => page.eval('!document.getElementById("rules-modal").classList.contains("show")'), '对局中关闭玩法规则');
+  await page.eval('gameState=window.__rulesPreviousState;true');
 });

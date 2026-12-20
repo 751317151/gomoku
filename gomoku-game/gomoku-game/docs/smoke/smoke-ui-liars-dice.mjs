@@ -173,6 +173,8 @@ async function renderingFixtures(page) {
     check('显式观战样例没有私骰且所有行动控件禁用', await page.eval('document.querySelectorAll("#ld-hand .ld-die").length===0&&[...document.querySelectorAll("#ld-faces button,#ld-quantity,#ld-submit,#ld-challenge")].every(e=>e.disabled)'));
     await page.eval('myStone=__ldSaved.side;myId=__ldSaved.id;rpgView={...rpgView,players:rpgView.players.map(p=>p.side===myStone?{...p,dice:[],diceCount:0,active:false}:p)};actionVersion="ld-fixture-eliminated";renderLiarsDicePanel()');
     check('显式淘汰样例不能叫注或质疑且没有残留私骰', await page.eval('document.querySelectorAll("#ld-hand .ld-die").length===0&&[...document.querySelectorAll("#ld-faces button,#ld-quantity,#ld-submit,#ld-challenge")].every(e=>e.disabled)'));
+    await page.eval('rpgView={...rpgView,players:rpgView.players.map(p=>p.side===myStone?{...p,diceCount:1}:p)};renderLiarsDicePanel()');
+    check('骰子数量与私骰列表不一致时清除旧牌面并锁定操作', await page.eval('document.getElementById("ld-status").textContent==="入座后，每人将获得 5 颗私有骰子"&&document.querySelectorAll("#ld-hand .ld-die,#ld-faces button").length===0&&[...document.querySelectorAll("#ld-quantity,#ld-submit,#ld-challenge")].every(e=>e.disabled)'));
   } finally {
     await page.eval('rpgView=__ldSaved.view;currentTurn=__ldSaved.turn;actionVersion=__ldSaved.version;myStone=__ldSaved.side;myId=__ldSaved.id;liarsDiceSelection=__ldSaved.selection;delete window.__ldSaved;renderLiarsDicePanel()');
   }

@@ -1349,6 +1349,9 @@ public class GameRoom {
             if (engine instanceof HighCardEngine) {
                 record.setHighCardReplay(((HighCardEngine) engine).getHighCardReplaySnapshot());
             }
+            if (engine instanceof DiceRaceEngine) {
+                record.setDiceRaceReplay(((DiceRaceEngine) engine).getDiceRaceReplaySnapshot());
+            }
             List<List<int[]>> effects = new ArrayList<>(moveEffectsHistory.size());
             for (List<int[]> e : moveEffectsHistory) {
                 effects.add(new ArrayList<>(e));
@@ -1428,6 +1431,11 @@ public class GameRoom {
             if (!canRestart()) return;
             Player found = findPlayerById(player.getId());
             if (found == null) return;
+            if (players.size() != targetPlayers) {
+                clearRematchWait();
+                broadcastRematchState("本房间人数不足，无法重开；返回大厅后重新匹配");
+                return;
+            }
 
             if (restartVotes.contains(found.getId())) {
                 // 网络重传或重复点击必须幂等，且不能放大成新一轮全房广播。
@@ -1514,7 +1522,9 @@ public class GameRoom {
         dto.setReadyPlayerIds(ready);
         dto.setWaitingPlayerIds(waiting);
         dto.setHumanPlayers(ready.size() + waiting.size());
-        boolean pending = state == State.FINISHED && rematchExpiresAt > 0
+        boolean canRematch = state == State.FINISHED && players.size() == targetPlayers;
+        dto.setCanRematch(canRematch);
+        boolean pending = canRematch && rematchExpiresAt > 0
                 && System.currentTimeMillis() < rematchExpiresAt;
         dto.setPending(pending);
         dto.setExpiresAt(pending ? rematchExpiresAt : null);
@@ -1648,6 +1658,7 @@ public class GameRoom {
             if (otherHumanOnResult) {
                 players.remove(player);
                 departed.remove(player.getId());
+                clearRematchWait();
                 if (players.stream().noneMatch(p -> !p.isAi())) {
                     players.clear();
                 }
@@ -1727,6 +1738,9 @@ public class GameRoom {
             // 淘汰引擎可以把退出记入棋谱；终局与继续分支都必须同步补齐效果。
             while (moveEffectsHistory.size() < engine.getMoveCount()) {
                 moveEffectsHistory.add(new ArrayList<>(engine.getLastMoveEffects()));
+            }
+            if (engine instanceof GemAuctionEngine && engine.getActionRound() > previousRound) {
+                moveEffectsHistory.set(engine.getMoveCount() - 1, new ArrayList<>(engine.getLastMoveEffects()));
             }
             if (engine.isOver()) {
                 // 退出也会产生终局局面，先按各自视角同步最终状态，再展示结算。

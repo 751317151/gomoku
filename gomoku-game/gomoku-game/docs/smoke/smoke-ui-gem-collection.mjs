@@ -164,9 +164,30 @@ try {
   await mobile.eval('document.getElementById("gameover-overlay").classList.remove("show");openRecordReplay('+JSON.stringify(record.id)+',"GEM_AUCTION")');
   await until(()=>mobile.eval('document.getElementById("replay-modal").classList.contains("show") && rmMoves.length==='+seq),'战报回放');
   await mobile.eval('rmSeek(rmMoves.length)');
-  check('回放解释宝石颜色组合奖励与弃拍回收',await mobile.eval('(()=>{const t=document.getElementById("rm-rpg-log").textContent;return t.includes("组合 +")&&t.includes("弃拍，回收")&&t.includes("祖母绿")})()'));
+  check('回放解释宝石颜色组合奖励与弃拍回收',await mobile.eval('(()=>{const t=document.getElementById("rm-ga-log").textContent;return t.includes("组合 +")&&t.includes("弃拍，回收")&&t.includes("祖母绿")})()'));
+  check('复盘桌面板未溢出且收藏与终局相符',await mobile.eval(`(() => {
+    const box = document.querySelector('.replay-modal-box'), seats = [...document.querySelectorAll('#rm-ga-seats article')];
+    return box.scrollWidth <= box.clientWidth + 1 && seats.length === 2 && seats.every((seat,index) => {
+      const player = rpgView.players.find(item => item.side === index + 1);
+      return seat.querySelector('b').textContent === player.gems + ' 分' && seat.textContent.includes('余 ' + player.coins + ' 金币')
+        && [...seat.querySelectorAll('.rm-ga-purse span')].every((gem,color) => Number(gem.textContent) === player.collection[color]);
+    });
+  })()`));
+  await mobile.shot('gem-replay-mobile');
+  await click(mobile,'#rm-round-nav button:first-child',true);
+  await until(()=>mobile.eval('rmIndex === 2'),'手机触摸跳至首轮揭标');
+  check('首轮并列中标，回退一手恢复为暗投',await mobile.eval(`(() => {
+    const tie = document.getElementById('rm-ga-lot').textContent.includes('2 人并列中标');
+    rmStep(-1);
+    return tie && document.getElementById('rm-ga-seats').textContent.includes('已暗投')
+      && !/出价 5|余 25|中标/.test(document.getElementById('rm-gem-auction-replay').textContent);
+  })()`));
   check('旧五列记录保留原出价语义',await mobile.eval('replayActionText("GEM_AUCTION",[1,0,3,30,3]).includes("出价 0")'));
   check('所有页面无运行时与控制台错误',chrome.errors.length===0,chrome.errors);
+  await mobile.eval('window.__gemSavedView=rpgView;rpgView={...rpgView,players:[{side:1,name:"坏数据",coins:0,gems:0,baseScore:0,bonusScore:0,bonusGain:0,active:true,answered:false,collection:[1]}],lots:[]};renderGemAuctionPanel()');
+  check('损坏宝石拍卖快照清空旧拍桌与出价', await mobile.eval('document.getElementById("gem-progress").textContent==="等待拍卖状态…"&&document.querySelectorAll("#gem-bids button,#gem-players > *").length===0'));
+  await mobile.eval('rpgView=window.__gemSavedView;delete window.__gemSavedView;renderGemAuctionPanel()');
+  check('恢复有效宝石拍卖快照后重新显示出价', await mobile.eval('document.querySelectorAll("#gem-bids button").length===11&&document.getElementById("gem-progress").textContent.includes("/")'));
   console.log('[ui-gem-collection] PASS '+passed+'/'+passed);
 }catch(error){
   console.error('[ui-gem-collection] FAIL',error.stack);

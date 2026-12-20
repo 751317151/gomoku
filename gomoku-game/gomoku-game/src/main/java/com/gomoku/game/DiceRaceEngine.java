@@ -31,6 +31,7 @@ public class DiceRaceEngine implements GameEngine {
     private final List<int[]> history = new ArrayList<>();
     private final List<int[]> lastEffects = new ArrayList<>();
     private final List<String> log = new ArrayList<>();
+    private final List<GameRecord.DiceRaceRound> replayRounds = new ArrayList<>();
     private final String[] names = new String[MAX_PLAYERS + 1];
     private final int[] scores = new int[MAX_PLAYERS + 1];
     private final int[] streaks = new int[MAX_PLAYERS + 1];
@@ -64,7 +65,7 @@ public class DiceRaceEngine implements GameEngine {
         playerCount = count;
     }
     @Override public void reset() {
-        history.clear(); lastEffects.clear(); log.clear();
+        history.clear(); lastEffects.clear(); log.clear(); replayRounds.clear();
         roundIndex = 0; currentTurn = 1; over = false; pressing = false; revealed = false; winner = null;
         Arrays.fill(scores, 0); Arrays.fill(streaks, 0);
         Arrays.fill(lastChoices, -1); Arrays.fill(lastDecisions, -1);
@@ -106,7 +107,7 @@ public class DiceRaceEngine implements GameEngine {
         if (command == null || !command.hasAction() || !legalActions(side).contains(command.getAction())) return false;
         int action = command.getAction();
         lastEffects.clear();
-        history.add(new int[]{side, action, 0, scores[side], roundIndex + 1, 0, 0, 0});
+        history.add(new int[]{side, -2, 0, scores[side], roundIndex + 1, 0, 0, 0});
         if (pressing) {
             decisions[side] = action; decisionHistory[side] = history.size() - 1;
             log.add(nameOf(side) + " 已提交收分/加掷决定");
@@ -136,10 +137,13 @@ public class DiceRaceEngine implements GameEngine {
                         ? scores[side] < leader ? 3 : -1 : 0));
             }
             int[] record = history.get(choiceHistory[side]);
+            record[HIST_CHOICE] = choices[side];
             record[5] = dice[side][0]; record[6] = dice[side][1];
         }
         pressing = true;
         currentTurn = firstAwaiting();
+        replayRounds.add(new GameRecord.DiceRaceRound(roundIndex + 1, history.size(),
+                captureRevealedPlayers(), -1, null));
         if (currentTurn == 0) settleRound();
         else log.add("第 " + (roundIndex + 1) + " 轮首骰揭晓：冒险成功者暗选收分或加掷；护盾只保护加掷");
     }
@@ -158,10 +162,14 @@ public class DiceRaceEngine implements GameEngine {
             lastChoices[side] = choices[side]; lastDecisions[side] = action;
             lastRoundScores[side] = points; lastDice[side] = dice[side].clone(); lastPushes[side] = pushes[side];
             int[] record = history.get(action >= ACTION_BANK ? decisionHistory[side] : choiceHistory[side]);
+            if (action >= ACTION_BANK) record[HIST_CHOICE] = action;
             record[2] = points; record[3] = scores[side]; record[7] = pushes[side];
             lastEffects.add(record.clone());
         }
         log.add(roundSummary());
+        GameRecord.DiceRaceRound replayRound = replayRounds.get(replayRounds.size() - 1);
+        replayRound.setSettledAtMoveCount(history.size());
+        replayRound.setSettledPlayers(captureSettledPlayers());
         roundIndex++; pressing = false; revealed = true;
         if (roundIndex >= ROUNDS) finish();
         else { clearRound(); currentTurn = firstAwaiting(); }
@@ -188,6 +196,41 @@ public class DiceRaceEngine implements GameEngine {
         return true;
     }
     private String nameOf(int side) { return names[side] == null ? "第 " + side + " 方" : names[side]; }
+    private List<GameRecord.DiceRaceSeat> captureRevealedPlayers() {
+        List<GameRecord.DiceRaceSeat> result = new ArrayList<>();
+        for (int side = 1; side <= playerCount; side++) {
+            result.add(new GameRecord.DiceRaceSeat(side, active[side], active[side] ? choices[side] : -1, dice[side][0], dice[side][1],
+                    pots[side], -1, 0, 0, scores[side], streaks[side], shields[side]));
+        }
+        return result;
+    }
+    private List<GameRecord.DiceRaceSeat> captureSettledPlayers() {
+        List<GameRecord.DiceRaceSeat> result = new ArrayList<>();
+        for (int side = 1; side <= playerCount; side++) {
+            // 离场席位不会进入本轮结算；last* 仍可能留着上一轮数据。
+            // 仅保留本轮已经公开的首骰，不公开其尚未结算的暗选决定。
+            int publicChoice = active[side] ? lastChoices[side] : dice[side][0] > 0 ? choices[side] : -1;
+            result.add(new GameRecord.DiceRaceSeat(side, active[side], publicChoice,
+                    active[side] ? lastDice[side][0] : dice[side][0],
+                    active[side] ? lastDice[side][1] : dice[side][1], 0,
+                    active[side] ? lastDecisions[side] : -1, active[side] ? lastPushes[side] : 0,
+                    active[side] ? lastRoundScores[side] : 0,
+                    scores[side], streaks[side], shields[side]));
+        }
+        return result;
+    }
+    private List<GameRecord.DiceRaceSeat> captureTerminalPlayers() {
+        List<GameRecord.DiceRaceSeat> result = new ArrayList<>();
+        for (int side = 1; side <= playerCount; side++) {
+            result.add(new GameRecord.DiceRaceSeat(side, active[side], -1, 0, 0, 0, -1, 0, 0,
+                    scores[side], streaks[side], shields[side]));
+        }
+        return result;
+    }
+    /** 保存确定性的公开阶段帧；进行中暗选决策从不进入归档快照。 */
+    public GameRecord.DiceRaceReplaySnapshot getDiceRaceReplaySnapshot() {
+        return new GameRecord.DiceRaceReplaySnapshot(replayRounds, over ? captureTerminalPlayers() : null).copy();
+    }
     private String choiceName(int choice) { return choice == CHOICE_SAFE ? "稳健" : choice == CHOICE_RISK ? "冒险" : "追击"; }
     private String roundSummary() {
         StringBuilder line = new StringBuilder("第 " + (roundIndex + 1) + " 轮结算：");
@@ -249,7 +292,7 @@ public class DiceRaceEngine implements GameEngine {
             player.put("side", side); player.put("name", nameOf(side)); player.put("score", scores[side]);
             player.put("streak", streaks[side]); player.put("active", active[side]);
             player.put("answered", !isAwaitingAction(side)); player.put("shieldAvailable", shields[side]);
-            if (viewerSide == side || pressing || over) player.put("choice", choices[side]);
+            if (viewerSide == side || dice[side][0] > 0) player.put("choice", choices[side]);
             if (pressing) {
                 player.put("pendingScore", pots[side]); player.put("dice", dice[side].clone());
                 if (viewerSide == side) player.put("decision", decisions[side]);

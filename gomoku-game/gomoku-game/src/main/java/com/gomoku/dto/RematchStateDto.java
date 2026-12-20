@@ -10,6 +10,8 @@ import java.util.List;
  * 客户端就能画出真实进度，而不是各弹各的确认框。
  */
 public class RematchStateDto {
+    /** 当前房间人数足够开始下一局 */
+    private boolean canRematch;
     /** 本轮重开是否仍在等待确认 */
     private boolean pending;
     /** 截止时间（epoch millis）；未在等待时为 null */
@@ -22,6 +24,9 @@ public class RematchStateDto {
     private int humanPlayers;
 
     public RematchStateDto() {}
+
+    public boolean isCanRematch() { return canRematch; }
+    public void setCanRematch(boolean value) { canRematch = value; }
 
     public boolean isPending() { return pending; }
     public void setPending(boolean value) { pending = value; }

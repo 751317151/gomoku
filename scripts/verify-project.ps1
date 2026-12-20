@@ -5,6 +5,11 @@ $ErrorActionPreference = 'Stop'
 $taskRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $taskRoot
 try {
+    & npm ci --no-audit --no-fund --ignore-scripts
+    if ($LASTEXITCODE -ne 0) { throw "Frontend dependency install failed with exit code $LASTEXITCODE" }
+    & npm run build:frontend
+    if ($LASTEXITCODE -ne 0) { throw "TypeScript frontend build failed with exit code $LASTEXITCODE" }
+
     $taskPom = 'gomoku-game/gomoku-game/pom.xml'
     # On busy Windows hosts the old Surefire fork watchdog can terminate before
     # any test runs. This opt-in keeps the full suite in Maven's JVM instead.

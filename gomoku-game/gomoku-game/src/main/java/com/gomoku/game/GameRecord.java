@@ -62,6 +62,8 @@ public class GameRecord {
     private UnoReplaySnapshot unoReplay;
     /** 比大小公开复盘快照：只保存整轮揭晓后的牌面，不保存未揭晓暗选。 */
     private HighCardReplaySnapshot highCardReplay;
+    /** 骰子竞速公开复盘快照：骰点揭晓和轮次结算分开记录，不保存未揭晓决定。 */
+    private DiceRaceReplaySnapshot diceRaceReplay;
 
     public static class BlackjackReplaySnapshot {
         private List<List<Integer>> playerHands;
@@ -185,6 +187,132 @@ public class GameRecord {
         public void setAce(boolean value) { ace = value; }
         public int getPoints() { return points; }
         public void setPoints(int value) { points = value; }
+    }
+
+    public static class DiceRaceReplaySnapshot {
+        private List<DiceRaceRound> rounds;
+        private List<DiceRaceSeat> terminalPlayers;
+
+        public DiceRaceReplaySnapshot() {}
+
+        public DiceRaceReplaySnapshot(List<DiceRaceRound> rounds, List<DiceRaceSeat> terminalPlayers) {
+            this.rounds = rounds;
+            this.terminalPlayers = terminalPlayers;
+        }
+
+        DiceRaceReplaySnapshot copy() {
+            List<DiceRaceRound> result = new ArrayList<>();
+            if (rounds != null) for (DiceRaceRound source : rounds) {
+                result.add(source == null ? null : new DiceRaceRound(source.round, source.revealedAtMoveCount,
+                        copySeats(source.revealedPlayers), source.settledAtMoveCount, copySeats(source.settledPlayers)));
+            }
+            return new DiceRaceReplaySnapshot(result, copySeats(terminalPlayers));
+        }
+
+        private static List<DiceRaceSeat> copySeats(List<DiceRaceSeat> source) {
+            if (source == null) return null;
+            List<DiceRaceSeat> result = new ArrayList<>(source.size());
+            for (DiceRaceSeat seat : source) {
+                result.add(seat == null ? null : new DiceRaceSeat(seat.side, seat.active, seat.choice,
+                        seat.firstDie, seat.secondDie, seat.pendingScore, seat.decision, seat.push,
+                        seat.roundScore, seat.totalScore, seat.streak, seat.shieldAvailable));
+            }
+            return result;
+        }
+
+        public List<DiceRaceRound> getRounds() { return rounds; }
+        public void setRounds(List<DiceRaceRound> value) { rounds = value; }
+        public List<DiceRaceSeat> getTerminalPlayers() { return terminalPlayers; }
+        public void setTerminalPlayers(List<DiceRaceSeat> value) { terminalPlayers = value; }
+    }
+
+    public static class DiceRaceRound {
+        private int round;
+        private int revealedAtMoveCount;
+        private List<DiceRaceSeat> revealedPlayers;
+        private int settledAtMoveCount = -1;
+        private List<DiceRaceSeat> settledPlayers;
+
+        public DiceRaceRound() {}
+
+        public DiceRaceRound(int round, int revealedAtMoveCount, List<DiceRaceSeat> revealedPlayers,
+                             int settledAtMoveCount, List<DiceRaceSeat> settledPlayers) {
+            this.round = round;
+            this.revealedAtMoveCount = revealedAtMoveCount;
+            this.revealedPlayers = revealedPlayers;
+            this.settledAtMoveCount = settledAtMoveCount;
+            this.settledPlayers = settledPlayers;
+        }
+
+        public int getRound() { return round; }
+        public void setRound(int value) { round = value; }
+        public int getRevealedAtMoveCount() { return revealedAtMoveCount; }
+        public void setRevealedAtMoveCount(int value) { revealedAtMoveCount = value; }
+        public List<DiceRaceSeat> getRevealedPlayers() { return revealedPlayers; }
+        public void setRevealedPlayers(List<DiceRaceSeat> value) { revealedPlayers = value; }
+        public int getSettledAtMoveCount() { return settledAtMoveCount; }
+        public void setSettledAtMoveCount(int value) { settledAtMoveCount = value; }
+        public List<DiceRaceSeat> getSettledPlayers() { return settledPlayers; }
+        public void setSettledPlayers(List<DiceRaceSeat> value) { settledPlayers = value; }
+    }
+
+    public static class DiceRaceSeat {
+        private int side;
+        private boolean active;
+        private int choice = -1;
+        private int firstDie;
+        private int secondDie;
+        private int pendingScore;
+        private int decision = -1;
+        private int push;
+        private int roundScore;
+        private int totalScore;
+        private int streak;
+        private boolean shieldAvailable;
+
+        public DiceRaceSeat() {}
+
+        public DiceRaceSeat(int side, boolean active, int choice, int firstDie, int secondDie, int pendingScore,
+                            int decision, int push, int roundScore, int totalScore, int streak,
+                            boolean shieldAvailable) {
+            this.side = side;
+            this.active = active;
+            this.choice = choice;
+            this.firstDie = firstDie;
+            this.secondDie = secondDie;
+            this.pendingScore = pendingScore;
+            this.decision = decision;
+            this.push = push;
+            this.roundScore = roundScore;
+            this.totalScore = totalScore;
+            this.streak = streak;
+            this.shieldAvailable = shieldAvailable;
+        }
+
+        public int getSide() { return side; }
+        public void setSide(int value) { side = value; }
+        public boolean isActive() { return active; }
+        public void setActive(boolean value) { active = value; }
+        public int getChoice() { return choice; }
+        public void setChoice(int value) { choice = value; }
+        public int getFirstDie() { return firstDie; }
+        public void setFirstDie(int value) { firstDie = value; }
+        public int getSecondDie() { return secondDie; }
+        public void setSecondDie(int value) { secondDie = value; }
+        public int getPendingScore() { return pendingScore; }
+        public void setPendingScore(int value) { pendingScore = value; }
+        public int getDecision() { return decision; }
+        public void setDecision(int value) { decision = value; }
+        public int getPush() { return push; }
+        public void setPush(int value) { push = value; }
+        public int getRoundScore() { return roundScore; }
+        public void setRoundScore(int value) { roundScore = value; }
+        public int getTotalScore() { return totalScore; }
+        public void setTotalScore(int value) { totalScore = value; }
+        public int getStreak() { return streak; }
+        public void setStreak(int value) { streak = value; }
+        public boolean isShieldAvailable() { return shieldAvailable; }
+        public void setShieldAvailable(boolean value) { shieldAvailable = value; }
     }
 
     /**
@@ -324,4 +452,7 @@ public class GameRecord {
 
     public HighCardReplaySnapshot getHighCardReplay() { return highCardReplay; }
     public void setHighCardReplay(HighCardReplaySnapshot highCardReplay) { this.highCardReplay = highCardReplay; }
+
+    public DiceRaceReplaySnapshot getDiceRaceReplay() { return diceRaceReplay; }
+    public void setDiceRaceReplay(DiceRaceReplaySnapshot diceRaceReplay) { this.diceRaceReplay = diceRaceReplay; }
 }

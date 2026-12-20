@@ -1,5 +1,324 @@
 # 进度记录
 
+## 2026-12-20：等待房操作首屏可见 v237
+
+- 真实等待房检查发现匹配助手原先排在玩家卡片、房间信息和导师折叠面板之后，1280px 首屏只能看到棋盘，补电脑/邀请/返回大厅需要滚动；现在将匹配助手移到左栏顶部，公开匹配进入后立即可见。
+- 修正 900px 以下响应式排序：移动端不再把匹配助手误当作旧的第一个玩家面板，玩家卡片与等待操作栏顺序由显式相邻关系控制；390px 下按钮仍保持可触控。
+- 验证：node --check、git diff --check、Maven package -DskipTests 通过；隔离 JAR 真实 Chrome 检查桌面等待房首屏、390px 等待房首屏和等待过程中状态更新。
+- 静态资源更新为 ?v=237 / gomoku-shell-v169。
+
+## 2026-12-20：大厅房间区空状态与刷新反馈 v236
+
+- 大厅房间列表新增独立面板标题“正在找人的房间”、当前玩法说明、房间统计与内嵌刷新按钮；顶部刷新按钮与内嵌按钮共享加载态，避免重复点击造成误判。
+- 空房状态改为可操作面板：显示“还没有人公开开桌”和简短说明，直接提供“快速匹配”“创建私人房”两个出口；非数组或缺少玩家数组的房间响应会安全降级，不再因 players.length 直接报错。
+- 房间面板增加 aria-live / aria-busy 状态播报，等待中、可加入、对战中和已结束数量会随当前玩法更新；桌面与 390px 窄屏均保持 44px 以上操作高度。
+- 验证：node --check（app.js、sw.js）、npm run typecheck:frontend、git diff --check、mvn -DskipTests package 通过；隔离 JAR 真实 Chrome 检查了进入大厅、空房状态、创建私人房、返回大厅、无控制台错误，以及 390px 窄屏布局。
+- 静态资源更新为 ?v=236 / gomoku-shell-v168。
+
+## 2026-12-20：原生对话框模态语义补齐 v235
+
+- 邀请和复盘原生 dialog 现在显式声明 aria-modal=true，和浏览器 showModal 的焦点约束、现有标题关联保持一致。
+- 静态资源版本与 Service Worker 预缓存更新为 v235 / gomoku-shell-v167；语法和资源覆盖检查通过。
+
+## 2026-12-20：登录页签键盘语义 v234
+
+- 游客/登录/注册页签现在使用标准 role=tab、aria-selected、tabindex 管理；左右方向键循环切换，Home/End 定位首尾，点击和恢复登录态继续复用原流程。
+- 真实 Chrome 账号键盘专项 **16/16** 通过；Maven/TypeScript 构建、JS 语法和资源覆盖检查通过。缓存更新为 v234 / gomoku-shell-v166。
+
+## 2026-12-20：难度套牌选择状态语义 v233
+
+- 人机难度和卡牌套牌选择按钮现在同步 aria-pressed 与视觉 selected 状态，键盘和屏幕阅读器能识别当前选项；选择后仍沿用原有开局回调。
+- 真实 Chrome 难度与套牌专项 **11/11** 通过；Maven/TypeScript 构建、JS 语法和资源覆盖检查通过。缓存更新为 v233 / gomoku-shell-v165。
+
+## 2026-12-20：21 点结算结果类型收紧 v232
+
+- 21 点每席 result 字段现在明确为 -1/0/1（负/平/胜），异常数字会使视图校验失败；旧可选字段兼容保持不变。
+- TypeScript 编译与 JS 语法通过；缓存更新为 v232 / gomoku-shell-v164。
+
+## 2026-12-20：21 点牌面字段类型收紧 v231
+
+- 21 点牌面现在明确声明 rank 1–13 与 suit 0–3，隐藏庄家牌仍允许缺省 rank/suit；运行时校验拒绝越界牌面。
+- TypeScript 编译与 JS 语法通过；缓存更新为 v231 / gomoku-shell-v163。
+
+## 2026-12-20：排行榜字段类型收紧 v230
+
+- 排行榜行的 name/code/tier 以及 elo/wins/games/points 字段从索引 unknown 收紧为可选字符串/数字；运行时校验继续拒绝错误结构，扩展字段仍可存在。
+- TypeScript 编译与排行榜浏览器回归继续通过；缓存更新为 v230 / gomoku-shell-v162。
+
+## 2026-12-20：比大小牌值类型收紧 v229
+
+- 比大小手牌、当前暗选和公开轮次牌值现在使用 1–10 的 HighCardCard/Choice 类型；未选哨兵 -1 与王牌翻倍后的有效值上限 20 明确保留。
+- TypeScript 编译与 JS 语法通过；缓存更新为 v229 / gomoku-shell-v161。
+
+## 2026-12-20：战舰海图单元类型收紧 v228
+
+- BattleshipGrid 单元从任意 number 收紧为服务端实际编码 -1 | 0 | 1 | 2 | 3 | 4；覆盖海面、部署舰只下标、命中/落空视图和终局舰队。旧字段缺省兼容不变。
+- TypeScript 编译与 JS 语法通过；缓存更新为 v228 / gomoku-shell-v160。
+
+## 2026-12-20：骰盅吹牛骰面类型收紧 v227
+
+- 骰盅吹牛私有骰与开盅结果的骰面字段现在使用 1–6 的 DiceFace 联合类型；运行时校验继续拒绝越界骰面，旧状态兼容边界不变。
+- TypeScript 编译与 JS 语法通过；缓存更新为 v227 / gomoku-shell-v159。
+
+## 2026-12-20：公开历史字段类型收紧 v226
+
+- 公开历史参与者 AI/套牌字段和记录胜者/计分字段从 unknown 收紧为可选布尔/字符串；运行时校验同步拒绝错误类型，旧公开记录缺省字段仍可渲染。
+- TypeScript 编译与历史浏览器回归继续通过；缓存更新为 v226 / gomoku-shell-v158。
+
+## 2026-12-20：战舰隐藏视图字段收紧 v225
+
+- BattleshipPlayerView.sunkShips 从 unknown 收紧为可选 boolean[]，继续允许旧服务端缺省字段；渲染层仍通过五位布尔数组校验决定“已沉/在航/待部署/未知”。
+- TypeScript 编译与 JS 语法通过；战舰既有隐私/旧字段浏览器回归继续使用。缓存更新为 v225 / gomoku-shell-v157。
+
+## 2026-12-20：人机难度弹窗键盘焦点管理 v224
+
+- 人机难度选择现在带有 dialog 语义和可读标题。打开后聚焦当前难度；Tab / Shift+Tab 在难度与取消按钮间循环；Escape/遮罩取消并恢复入口焦点；确认难度进入对局时不误把焦点拉回大厅，背景滚动会锁定。
+- 真实 Chrome 难度专项 **8/8** 通过；Maven/TypeScript 构建、JS 语法和资源覆盖检查通过。缓存更新为 v224 / gomoku-shell-v156。
+
+## 2026-12-20：玩家名片背景滚动隔离 v223
+
+- 玩家名片已有焦点循环和还焦；本轮补上打开时的背景滚动锁定，关闭后释放滚动并保持入口焦点。
+- 真实 Chrome 名片滚动专项 **2/2** 通过；Maven/TypeScript 构建、JS 语法和资源覆盖检查通过。缓存更新为 v223 / gomoku-shell-v155。
+
+## 2026-12-20：终局结算层焦点循环 v222
+
+- 终局结算层去掉内容滚动区的正向焦点，打开后通过异步稳定帧聚焦第一个可用出口；Tab / Shift+Tab 只在结算按钮内循环，Escape 关闭回到棋盘。
+- 真实 Chrome 终局焦点专项 **6/6** 通过；Maven/TypeScript 构建、JS 语法和资源覆盖检查通过。缓存更新为 v222 / gomoku-shell-v154。
+
+## 2026-12-20：终局结算层键盘焦点管理 v221
+
+- 终局结算层现在带有 dialog 语义、结果标题与说明。打开后聚焦第一个可用出口；Tab / Shift+Tab 只在结算按钮内循环；Escape 关闭并把焦点还给棋盘，背景滚动同步释放。
+- 真实 Chrome 终局焦点专项 **5/5** 通过；Maven/TypeScript 构建、JS 语法和资源覆盖检查通过。缓存更新为 v221 / gomoku-shell-v153。
+
+## 2026-12-20：治理后台键盘焦点管理 v220
+
+- 治理后台现在带有 dialog 语义和可读标题。打开后聚焦关闭按钮；Tab / Shift+Tab 在关闭与后台页签之间循环；Escape/遮罩关闭并恢复入口焦点，背景滚动锁定。
+- 真实 Chrome 治理后台焦点专项 **7/7** 通过；完整项目门禁 **127 类 / 1,182 项 Java，失败/错误/跳过均为 0**，TypeScript、脚本语法和 12 项资源覆盖检查通过。缓存更新为 v220 / gomoku-shell-v152；Docker 按显式参数跳过。
+
+## 2026-12-20：账号安全焦点循环与 Escape 关闭 v219
+
+- 账号安全、密码找回、一次性恢复码三类弹窗现在统一限制 Tab / Shift+Tab 在当前弹窗内，并支持 Escape 关闭；主弹窗关闭后恢复入口焦点，背景滚动释放。恢复码轮换子表单仍优先响应取消。
+- 真实 Chrome 账号键盘专项 **11/11** 通过；Maven/TypeScript 构建、JS 语法和 Service Worker 12 项资源覆盖检查通过。缓存更新为 v219 / gomoku-shell-v151。
+
+## 2026-12-20：账号安全弹窗键盘焦点管理 v218
+
+- 账号安全、密码找回、一次性恢复码三类弹窗现在共用焦点循环与 Escape 关闭逻辑；轮换恢复码子表单仍优先处理取消，主弹窗关闭后恢复入口焦点并释放背景滚动。
+- 账号安全真实 Chrome 回归新增初始焦点、反向 Tab、正向 Tab、Escape 和背景滚动断言；Maven/TypeScript 构建、JS 语法和资源覆盖检查通过。缓存更新为 v218 / gomoku-shell-v150。
+
+## 2026-12-20：举报表单键盘焦点管理 v217
+
+- 举报玩家表单现在带有 dialog 语义和可读标题。打开后聚焦举报对象；Tab / Shift+Tab 在对象、原因、说明、提交和关闭按钮之间循环；Escape/遮罩关闭并恢复入口焦点，背景滚动锁定。
+- 真实 Chrome 举报表单专项 **10/10** 通过；完整项目门禁 **127 类 / 1,182 项 Java，失败/错误/跳过均为 0**，TypeScript、脚本语法和 12 项资源覆盖检查通过。缓存更新为 v217 / gomoku-shell-v149；Docker 按显式参数跳过。
+
+## 2026-12-20：好友私聊键盘焦点管理 v216
+
+- 私聊弹窗现在带有 dialog 语义和可读标题。打开后聚焦输入框；Tab / Shift+Tab 只在输入框、发送和关闭按钮之间循环；Escape/遮罩关闭并恢复入口焦点，背景滚动会锁定。
+- 真实 Chrome 私聊专项 **8/8** 通过；完整项目门禁 **127 类 / 1,182 项 Java，失败/错误/跳过均为 0**，TypeScript、脚本语法和 12 项资源覆盖检查通过。缓存更新为 v216 / gomoku-shell-v148；Docker 按显式参数跳过。
+
+## 2026-12-20：成就墙焦点与异步状态保护 v215
+
+- 成就墙现在带有 dialog 语义、可读标题、关闭按钮、Tab / Shift+Tab 焦点循环、Escape/遮罩关闭、打开后聚焦关闭按钮、关闭后还焦和背景滚动隔离。
+- 成就墙的进度请求绑定请求序号与当前身份令牌；注销、换身份或较新的请求到达后，旧响应不会覆盖当前 lastProgress。真实 Chrome 专项 **9/9** 通过；完整项目门禁 **127 类 / 1,182 项 Java，失败/错误/跳过均为 0**，TypeScript、脚本语法和 12 项静态资源覆盖检查通过。缓存更新为 v215 / gomoku-shell-v147；Docker 按显式参数跳过。
+
+## 2026-12-20：确认弹窗键盘焦点管理 v214
+
+- 认输和消息确认框现在带有 alertdialog 语义及可读标题。认输时初始焦点放在取消；Tab / Shift+Tab 在可见操作内循环；Escape 取消或关闭提示；关闭后焦点回到触发位置。
+- 真实 Chrome 确认弹窗回归 **12/12**；最终 JAR 的真实结算操作回归 **10/10**。Maven 打包、JS 语法、Service Worker 与 index.html 版本资源覆盖检查通过；本轮未重跑完整 Java 测试套件。缓存更新为 v214 / gomoku-shell-v146。
+
+## 2026-12-20：画布棋盘键盘操作 v213
+
+- 11 款画布棋盘现在可通过 Tab 聚焦，方向键移动键盘焦点，Enter/空格沿用原有棋盘命中与走子流程；棋盘内绘制可见焦点标记，并用 aria-live 播报坐标。四子棋按列操作，点格棋按有效边移动，飞行棋只在基地/跑道/中心点间移动；HTML 牌桌不会把隐藏画布放入焦点顺序。
+- 真实 Chrome 键盘回归 **10/10**：11 款模块坐标映射、HTML 玩法焦点隔离、Tab/Shift+Tab、方向键播报，以及五子棋空格和四子棋 Enter 的真实 WebSocket 落子。房内复盘 **29/29**、生产房内复盘函数烟测 **93/93**、飞行棋烟测 **40/40**、新手引导/弹窗/Service Worker **18/18**、点格桌面/390px 手机 **31/31**；玩法元数据 **29/29**（实际 initGameModule 覆盖率 95.45%）与玩法库 **15/15**通过。
+- 完整项目门禁 pwsh -NoProfile -File scripts/verify-project.ps1 -SkipDocker -InProcessTests 通过：127 类 / 1,182 项 Java，失败/错误/跳过均为 0；TypeScript、递归 JS/MJS/PowerShell 语法、codec、玩法库、元数据、结算、手数、复盘和 12 项静态资源覆盖检查通过。Docker 按显式参数跳过；缓存更新为 v213 / gomoku-shell-v145。
+
+## 2026-12-20：玩法规则弹窗键盘焦点循环 v212
+
+- 大厅和对局内的玩法规则弹窗现在把 Tab / Shift+Tab 焦点限制在可见操作按钮内；对局中隐藏的人机练习入口不会进入焦点顺序，Esc 关闭仍恢复打开弹窗前的焦点。
+- Service Worker 外壳清单补齐大厅战绩脚本 lobby-history.js；项目门禁的资源覆盖检查通过，真实 Chrome Cache Storage 也确认该文件已进入 gomoku-shell-v144。
+- 真实 Chrome 新手引导专项 18/18；点格棋桌面/390px 手机旅程 31/31，其中手机触摸只发送一条 MOVE，未复现 touchend 后的合成 click 重复提交。Maven 打包、前端语法和 git diff --check 通过；缓存更新为 v212 / gomoku-shell-v144。
+
+## 2026-12-20：卡牌首回合开局法力视图兼容 v211
+
+- 真实双人卡牌局发现一个 v209/v210 新守卫误判：服务端首回合按设计给 3 点 mana，但 maxMana 为 2，旧“mana 不高于 maxMana”的校验把正常本人手牌视图当损坏并清空牌桌。
+- 校验改为分别检查 mana/maxMana 在合法范围，不套用引擎首手开局例外以外的额外等式；回归增加真实首局 3/2 法力、本人手牌数量/渲染及对手手牌裁剪断言。
+- 最终 JAR 双人真实卡牌 Chrome/WebSocket、键盘出牌及草稿/隐私专项通过，CardBattleEngineTest、Maven/语法/差异检查通过。缓存更新为 v211 / gomoku-shell-v143。
+
+- 当前工作树完整项目门禁复核通过：127 类 / 1,182 项 Java，失败/错误/跳过均为 0；TypeScript 构建、全量 JS/MJS/PowerShell 语法、codec、玩法库、元数据、结算原因、行动序号与复盘专项通过，报告缓存版本 211。Docker 按显式参数跳过。
+
+## 2026-12-20：卡牌手牌原生键盘操作 v210
+
+- 可打出的手牌由点击专用 DIV 改成原生 button，仍保留卡牌布局、禁用态和目标选择 aria-pressed；Enter/Space 现在可按浏览器原生按钮行为触发卡牌选择/出牌。
+- 扩展最终 JAR 真实双人卡牌 Chrome 回归：确认服务端私牌视图正确渲染为可聚焦按钮，并用真实 Enter 让服务端接受一张非目标牌；卡牌目标/攻击过期草稿及私牌越权用例保持通过。
+- 最终 JAR 隔离浏览器专项、CardBattleEngineTest、Maven 打包、语法和差异检查通过。缓存更新为 v210 / gomoku-shell-v142。
+
+## 2026-12-20：卡牌视图与私有手牌边界校验 v209
+
+- 卡牌牌桌新增视图守卫，验证双英雄、法力/生命、手牌数量与卡牌字段、随从状态和公共日志；参战者只接受本人手牌视图，对手或观战视角出现手牌字段时拒绝并清除旧 DOM。
+- 损坏牌桌/隐私视图会清空旧手牌、随从和可操作控件。Chrome 草稿专项扩展覆盖法术目标/攻击索引过期、观战手牌泄漏与对手手牌泄漏清理、有效视图恢复。
+- 最终 JAR 卡牌草稿/视图隔离浏览器专项 7/7、`CardBattleEngineTest`、Maven 打包、JS 语法和差异检查通过。缓存更新为 v209 / gomoku-shell-v141。
+
+- 随后在同一当前工作树完整执行 pwsh -NoProfile -File scripts/verify-project.ps1 -SkipDocker -InProcessTests：127 类 / 1,182 项 Java，失败/错误/跳过均为 0；TypeScript 构建、全量 JS/MJS/PowerShell 语法、codec、玩法库、元数据、结算原因、行动序号与复盘专项通过，门禁报告缓存版本为 209。Docker 按显式参数跳过。
+
+## 2026-12-20：RPG 战士与技能快照校验 v208
+
+- RPG 面板验证双战士、HP/MP/状态、回合和六类服务端技能；损坏战士或行动列表时清空旧战斗卡与技能按钮，等待同步后恢复。
+- 新增隔离 Chrome + WebSocket 回归，真实开局及技能行动后检查完整 RPG 快照，另注入损坏技能状态验证清理与恢复。
+- 最终 JAR 浏览器专项 6/6：真实双人开局/技能行动、坏技能字段清理、有效状态恢复及零浏览器错误；RpgBattleEngineTest、Maven 打包、JS 语法和差异检查通过。缓存更新为 v208 / gomoku-shell-v140。
+
+## 2026-12-20：卡牌目标/攻击草稿绑定权威状态 v207
+
+- 火球/鼓舞目标和己方随从攻击者草稿现在绑定房间、座位、当前回合、服务端 actionVersion/moveSeq、本人的手牌签名和双方公开场面；重连、对手回合推进、手牌变化或场面变化后不复用旧下标。
+- 新增真实 Chrome 视图回归，验证合法目标高亮、同一手牌下标变成另一张牌时清除法术目标、场面变化后清除攻击者并恢复重新选择。
+- 最终 JAR 打包、卡牌草稿隔离浏览器专项、JS 语法与差异检查通过。缓存更新为 v207 / gomoku-shell-v139。
+
+## 2026-12-20：取石子行动版本与堆选择恢复 v206
+
+- 取石子面板校验公开堆、总数、最大可取数和双方状态；断线重连、对手走子或服务端快照切换后，旧选中堆草稿按房间/席位/行动版本/手数/堆值作废，避免在变化后的局面继续使用旧选择。
+- 损坏堆快照清空旧石子和取子按钮，收到有效状态后恢复；新增独立 Chrome 视图回归覆盖状态切换、损坏快照和恢复。
+- 最终 JAR 真实浏览器专项 7/7：真实双人建房/取子、行动版本和公开堆变化清选、坏快照清理与有效状态恢复均通过；NimBattleEngineTest、Maven 打包、JS 语法和差异检查通过。缓存更新为 v206 / gomoku-shell-v138。
+
+## 2026-12-20：答题快照校验与答案隐私恢复 v205
+
+- 答题面板新增服务端状态守卫，验证题目四选项、题号、双方分数/作答及揭晓字段；未揭晓快照若包含正确答案或对手选择会视作损坏，清除旧题目和选项，避免错误反馈或提前泄题。
+- 新增独立真实 Chrome 视图回归，覆盖正常题面、正确答案/对手选择泄漏、损坏选项、有效快照恢复与揭晓后的正确/本人错误标记。
+- 最终 JAR 隔离浏览器专项 6/6、`QuizBattleEngineTest,QuizAITest` 定向测试、Maven 打包、JS 语法和差异检查通过。缓存更新为 v205 / gomoku-shell-v137。
+
+## 2026-12-20：斗地主行动版本选牌清理 v204
+
+- 斗地主牌选草稿现在绑定房间、座位、actionVersion、moveSeq 与手牌值；对手行动、重发牌或权威快照变化后，同样下标不再携带旧选牌状态。
+- 在 v203 严格视图守卫基础上，继续保留旧服务端可选字段缺省兼容；真实 Chrome 渲染夹具检查同下标/新版本清选、坏私牌快照清空和完整快照恢复。
+- 最终 JAR 隔离斗地主 UI + 重发牌网络套件 7/7 通过；Maven 打包、JS 语法和差异检查通过。缓存更新为 v204 / gomoku-shell-v136。
+
+## 2026-12-20：斗地主私有快照校验与牌桌恢复 v203
+
+- 斗地主面板新增权威视图结构守卫，验证叫分/出牌阶段、三席、牌面、底牌、记牌器和本人私牌；自己手牌数组与公开张数不一致或核心状态损坏时，清空旧牌桌与选牌、隐藏叫分按钮并锁定操作。
+- 旧服务端可选字段仍兼容：提示下标、提示不出、可叫分、记牌器和附加日志可缺省，不会因此误清正常牌桌。
+- 新增真实 Chrome 损坏手牌快照与有效状态恢复断言；最终 JAR 完整隔离斗地主 UI + 重发牌网络套件 7/7，包含困难人机真实出牌、两次重发完整终局、第500手判和及过期/终局请求拒绝，浏览器无脚本异常。
+- node --check、Maven 打包、差异检查通过。缓存更新为 v203 / gomoku-shell-v135。
+
+## 2026-12-20：炸弹猫私有快照校验与牌桌恢复 v202
+
+- 炸弹猫 HTML 面板新增视图守卫，验证回合、牌库、拆弹放回席位、玩家手数和本人私牌；骰子/手牌/玩家状态损坏时清空旧手牌、预知牌、偷牌目标与操作按钮，进入等待同步状态。
+- 新增真实浏览器坏快照与有效状态恢复断言。最终 JAR 炸弹猫桌面/390px 手机真实 Chrome + WebSocket 专项 9/9，覆盖偷牌目标、过期版本作废和无浏览器脚本/控制台错误。
+- BombCatEngineTest / BombCatRoomTest、Maven 打包、静态 JS 与烟测语法检查、差异检查通过。缓存更新为 v202 / gomoku-shell-v134。
+
+## 2026-12-20：应用层心跳回执与半开连接重连 v201
+
+- 客户端心跳从“只发送 PING”改为等待服务端回执：超过 10 秒没有回执就主动关闭半开连接，交给现有指数退避和原席位重连流程；连接关闭时清理心跳看门狗。
+- 服务端对已认证 PING 回发 PING。v1 二进制协议仍只把 PING 定义为客户端请求，心跳回执在协商连接上保留 JSON，避免浏览器把未定义的服务端类型当成非法二进制响应。
+- 定向 Java GameServerSessionSecurityTest 与 BinaryMessageEncoderTest 通过。最终 JAR 真实浏览器重连安全回归默认 JSON 21/21、BINARY_RESPONSES=1 22/22，包含新增应用层心跳回执、原席位恢复、离线暂停、凭证轮换和无脚本/控制台错误。
+- 静态资源缓存更新为 v201 / gomoku-shell-v133。
+
+## 2026-12-19：骰子竞速与宝石拍卖快照校验 v200
+
+- 骰子竞速、宝石拍卖面板新增运行时状态守卫，验证阶段、轮次、合法动作、参赛者与私有字段结构。状态缺失或损坏时清空旧牌面、出价按钮、玩家和日志，显示等待服务端同步；有效快照回来后恢复可操作状态。
+- 更新真实 UI 烟测覆盖损坏快照与恢复。最终 JAR 隔离专项通过：骰子竞速协议 27/27、UI 30/30；宝石拍卖协议 28/28、UI 27/27；页面无脚本异常或控制台错误。
+- Maven 打包、两个面板 JS 与烟测语法检查、差异检查通过。静态缓存更新为 v200 / gomoku-shell-v132。
+
+## 2026-12-19：隐藏信息玩法严格视图校验与异常态交互 v199
+
+- 移除 hidden-info-games.ts 的 @ts-nocheck，为骰盅吹牛和海战补上服务端视图类型、10×10 海图/部署数组、按席位私骰校验及旧字段缺省兼容。
+- 视图数据损坏或不完整时清掉旧私牌/海图和提交控件，回到明确的等待状态；海战旧响应缺少逐舰 sunkShips 时显示“未知”，不根据剩余数量猜测沉船，恢复有效快照后继续正常交互。
+- 追加骰子数量不匹配、损坏海图恢复和旧舰队字段回归；npm run typecheck:frontend、npm run build:frontend、JS 语法检查、Maven 打包通过。海战隔离真实双浏览器专项通过，骰盅吹牛隔离真实浏览器专项通过且无脚本/控制台错误。
+- 静态资源缓存更新为 ?v=199 / gomoku-shell-v131。
+
+## 2026-12-19：隐藏信息玩法模块 TypeScript 编译迁移 v198
+
+- `hidden-info-games.js` 纳入 `src/main/typescript/hidden-info-games.ts` 和 TypeScript 编译链，保留 `renderLiarsDicePanel`、`renderBattleshipPanel`、`sendBattleshipMove` 等 classic script 入口。
+- 海战秘密布舰/射击、骰盅吹牛叫注/开盅、旁观隐私、移动端控件和服务端状态渲染继续沿用原协议边界；本轮先完成源码迁移与静态输出，严格字段类型收紧将在后续按两种玩法分别推进。
+- `npm run typecheck:frontend`、`npm run build:frontend` 和 JS 语法检查通过，静态缓存更新为 `?v=198` / `gomoku-shell-v130`。
+
+## 2026-12-19：协议编解码器 TypeScript 迁移 v197
+
+- `protocol-codec.js` 迁移为 `src/main/typescript/protocol-codec.ts`，为请求/响应帧、UTF-8 字符串、可空字段和可选扩展增加严格类型。
+- 保留 JSON 凭证与复杂行动回退、64KB 聚合限制、超长字符串安全回退、截断/错误帧拒绝和旧服务端扩展兼容；跨 VM realm 通过错误名称识别 RangeError/TypeError。
+- `smoke-protocol-codec.mjs` **23/23** 通过，严格 TypeScript 检查、编译、语法和差异检查通过。完整项目门禁通过，**127 类 / 1,180 项 Java**失败、错误和跳过均为 0，末尾为 `Project verification passed: cache version 197`。缓存为 `?v=197` / `gomoku-shell-v129`。
+
+## 2026-12-19：21 点牌桌 TypeScript 迁移 v196
+
+- `blackjack.js` 迁移为 `src/main/typescript/blackjack.ts`，为庄家牌、玩家牌、软点数、黑杰克、离场和逐席结算定义严格视图类型。
+- 保留要牌/停牌请求锁定、6 秒同动作重试、无效动作提示、断线清理、观战只读、庄家暗牌隐私和独立 21 点复盘。
+- 真实四席/八席 Chrome/WebSocket 回归 **34/34**，覆盖牌面隐私、软点数、重复点击、超时重试、重连、离场、观战、独立存档回放和 1280/390/320px 布局；浏览器无脚本或控制台错误。
+- `npm run typecheck:frontend`、`npm run build:frontend`、JS 语法和 `git diff --check` 通过。完整项目门禁通过，**127 类 / 1,180 项 Java**失败、错误和跳过均为 0，末尾为 `Project verification passed: cache version 196`。静态缓存为 `?v=196` / `gomoku-shell-v128`。
+
+## 2026-12-19：比大小牌桌 TypeScript 迁移 v195
+
+- `high-card.js` 迁移至 `src/main/typescript/high-card.ts`，为暗选草稿、提交确认定时器、座位视图和已揭晓轮次增加运行时守卫与严格类型。
+- 保留选择草稿不提交、王牌预览、确认请求/超时同牌重试、断线/状态变化清理、Esc 取消、焦点恢复、观战限制和对局历史展示；客户端仍依据服务端逐视角快照渲染，不推断隐藏手牌。
+- 打包 JAR 的真实 Chrome/WebSocket 比大小回归 **34/34**，覆盖四席/八席自然完局、键盘选牌、王牌预览、超时后同牌重试、状态更新、断线恢复、观战与退出隐私、存档五轮回放和 1280/390/320px 布局；页面无脚本或控制台错误。
+- `npm run typecheck:frontend`、`npm run build:frontend`、静态 JS 语法和 `git diff --check` 通过。完整项目门禁已在 v195 资源上通过，**127 类 / 1,180 项 Java**失败、错误和跳过均为 0，末尾为 `Project verification passed: cache version 195`。静态缓存为 `?v=195` / `gomoku-shell-v127`。
+
+## 2026-12-19：账号模块严格 TypeScript 类型收紧 v194
+
+- `account.ts` 移除 `@ts-nocheck` 与显式 `any`，为 DOM、请求响应、错误状态和 `app.js` 共享状态增加类型声明，保持现有 classic script 全局函数契约。
+- 严格 `npm run typecheck:frontend`、`npm run build:frontend`、脚本语法检查和差异检查通过。账号安全隔离 Chrome 回归 **36/36**，覆盖注册、改密、一次性恢复码、凭证撤销和 390px 交互。重连安全真实浏览器回归 **20/20**，包含凭证换发期间恢复、原房原棋色续局、真实走子同步与旧连接迟到错误隔离。
+- `pwsh -NoProfile -File scripts/verify-project.ps1 -SkipDocker -InProcessTests` 完整门禁通过，**127 类 / 1,180 项 Java**失败、错误和跳过均为 0，末尾为 `Project verification passed: cache version 194`。静态缓存为 `?v=194` / `gomoku-shell-v126`。
+
+## 2026-12-19：账号安全模块 TypeScript 编译迁移 v193
+
+- `account.js` 纳入 `src/main/typescript/account.ts` 和前端 TypeScript 构建链，生成静态 `js/account.js`，保留现有 classic script 全局函数契约，兼容 `app.js` 的凭证和重连状态机。账号模块已去掉 `@ts-nocheck`，严格类型检查通过。
+- 真实账号安全 Chrome 回归 **36/36**：游客升级账号、一次性恢复码、改密换发凭证、旧凭证撤销、恢复码轮换、找回密码、旧设备注销、恢复原局、弹层焦点与 390px 触控布局均通过，页面无脚本或控制台错误。
+- `npm run typecheck:frontend`、`npm run build:frontend`、`node --check` 与 `git diff --check` 通过。完整项目门禁通过，**127 类 / 1,180 项 Java**失败、错误和跳过均为 0，末尾为 `Project verification passed: cache version 193`。静态缓存为 `?v=193` / `gomoku-shell-v125`。
+
+## 2026-12-19：大厅视觉兼容性回退 v192
+
+- 为大厅背景纹理增加 `-webkit-mask-image`，为玩法卡片的 `color-mix()` 环形装饰和悬停边框增加静态颜色回退，旧版 Safari 或不支持 `color-mix()` 的浏览器仍能看到完整层级和可读状态。
+- 玩法库真实 Chrome 回归 **40/40** 通过，覆盖 1280/390/320px 布局、触控尺寸、筛选、收藏和真实 UNO 开局。首轮运行遇到既有 CDP 输入同步抖动，重跑完整通过，页面无脚本或控制台错误。
+- `npm run typecheck:frontend`、`npm run build:frontend`、`node --check` 和 `git diff --check` 通过。`pwsh -NoProfile -File scripts/verify-project.ps1 -SkipDocker -InProcessTests` 完整门禁通过，**127 类 / 1,180 项 Java**失败、错误和跳过均为 0，末尾为 `Project verification passed: cache version 192`。静态缓存为 `?v=192` / `gomoku-shell-v124`。
+
+## 2026-12-19：等待房和邀请模块 TypeScript 迁移 v191
+
+- `room-waiting.js` 迁移到 `src/main/typescript/room-waiting.ts`，类型化等待计时、房间/连接上下文、电脑补位任务和邀请上下文，保留 `startMatchWait`、`syncWaitingRoom`、`fillSeatsWithAI` 与邀请函数的旧调用契约。
+- 邀请复制/分享仍与启动时的房间号及 WebSocket 连接绑定；断线取消待处理操作；电脑逐席补位只在权威座位快照确认后继续发送下一位，不改变服务端补位协议。
+- `npm run typecheck:frontend`、`npm run build:frontend`、`node --check` 和 `git diff --check` 通过。打包 JAR 的真实等待房/邀请浏览器回归 **40/40**，覆盖复制、分享、邀请入房、断线恢复、聊天、观众补位拒绝、逐席电脑补位、低人口提示和 1280/390/320px 布局，页面无脚本或控制台错误。
+- `pwsh -NoProfile -File scripts/verify-project.ps1 -SkipDocker -InProcessTests` 完整门禁通过，**127 类 / 1,180 项 Java**失败、错误和跳过均为 0，末尾为 `Project verification passed: cache version 191`。静态缓存为 `?v=191` / `gomoku-shell-v123`。
+
+## 2026-12-19：个人战绩与最近对局 TypeScript 迁移 v190
+
+- `lobby-history.js` 迁移到 `src/main/typescript/lobby-history.ts`，保留公开对局、个人战绩、套牌筛选、原生复盘按钮及旧全局函数调用契约。类型定义覆盖个人统计、最近对局参与者、记录套牌和通用历史请求。
+- 历史请求仍按身份/玩法/套牌隔离，支持取消、请求去重、12 秒超时、失败保留同上下文成功值、401/403 清除个人数据、重试和迟到响应丢弃。
+- 打包 JAR 的真实 Chrome 回归 **44/44**：自然九手对局和本人资产、Enter/Space 复盘、套牌空态、HTTP/JSON/结构错误、取消/乱序、身份切换、401/403、真实超时以及 1280/390/320px 布局均通过；页面无脚本或控制台错误。第一次回归暴露烟测没有等待复盘新标题绘制的检查竞态，等待条件已改为确认棋谱内容显示后再断言，随后完整 44/44 通过。
+- `npm run typecheck:frontend`、`npm run build:frontend`、`node --check` 和 `git diff --check` 通过。`pwsh -NoProfile -File scripts/verify-project.ps1 -SkipDocker -InProcessTests` 完整门禁通过，**127 类 / 1,180 项 Java**失败、错误和跳过均为 0，末尾为 `Project verification passed: cache version 190`。静态缓存为 `?v=190` / `gomoku-shell-v122`。
+
+## 2026-12-18：排行榜模块 TypeScript 迁移 v189
+
+- `lobby-leaderboard.js` 迁移到 `src/main/typescript/lobby-leaderboard.ts`，保留 `buildLbTabs`、`loadLeaderboard` 和 `toggleLeaderboardMode` 等旧调用契约，并为榜单行、赛季数据、异步请求和 DOM 更新增加严格类型。
+- ELO、周榜、赛季榜的筛选、玩家名片、赛季称号、请求代次隔离、取消、12 秒超时、失败保留旧数据和重试逻辑均沿用原行为。编译结果继续输出到静态 `js/lobby-leaderboard.js`，Service Worker 缓存更新为 `?v=189` / `gomoku-shell-v121`。
+- `npm run typecheck:frontend` 与 `npm run build:frontend` 通过。排行榜真实 Chrome 回归 **34/34**：覆盖三种榜单、真实 ELO/赛季计分、玩家名片、玩法筛选、异步乱序与取消、12 秒超时、失败和重试、旧战绩隔离，以及 1280/390/320px 布局；浏览器无脚本或控制台错误。
+- `pwsh -NoProfile -File scripts/verify-project.ps1 -SkipDocker -InProcessTests` 完整门禁通过，**127 类 / 1,180 项 Java**失败、错误和跳过均为 0，末尾为 `Project verification passed: cache version 189`。`git diff --check` 通过，静态缓存为 `?v=189` / `gomoku-shell-v121`。
+
+## 2026-12-18：大厅窄屏布局与玩法库浏览器回归 v188
+
+- 保持桌游主题大厅和 TypeScript 玩法目录，修正玩法区下方排行榜/战绩侧栏在 320px 视口仍保持双栏的问题，窄屏统一切为单栏。分类按钮固定 44px 触控高度，收藏、规则和人机入口继续保持可操作尺寸。
+- 玩法库真实 Chrome 回归 **40/40** 通过，覆盖搜索、别名、收藏、跨标签同步、存储异常、键盘焦点、1280/390/320px 无横向溢出、卡片遮挡检查和筛选后真实双人 UNO 开局；页面无脚本或控制台错误。烟测增加输入事件和视口稳定等待，320px 使用固定宽度模拟以验证实际断点。
+- `npm run typecheck:frontend`、`npm run build:frontend`、玩法库纯逻辑回归 **15/15**、`node --check` 与 `git diff --check` 通过。完整项目门禁通过，**127 个测试类 / 1,180 项 Java 测试**失败、错误和跳过均为 0，末尾为 `Project verification passed: cache version 188`。静态缓存为 `?v=188` / `gomoku-shell-v120`。
+
+## 2026-12-13：大厅视觉升级与增量 TypeScript 迁移 v187
+
+- 大厅首屏改为桌游俱乐部式主视觉：新增深林绿/木色主题、棋盘装饰、当前玩法摘要和“与电脑练一局 / 匹配在线玩家”主入口；玩法目录卡片增加分类色彩、人数标签、收藏/规则/人机层级，并在桌面、390px 与超窄屏下保持响应式布局。
+- 玩法目录逻辑从 `static/js/lobby-games.js` 迁移到 `src/main/typescript/lobby-games.ts`，保留现有静态 HTML/CSS 和运行时接口，使用根目录 `package.json`、`tsconfig.json` 编译回静态 JavaScript；CI 与 `scripts/verify-project.ps1` 均执行 TypeScript 构建，便于后续按模块继续迁移。
+- `npm run typecheck:frontend`、`npm run build:frontend`、`node docs/smoke/smoke-game-library.mjs`（15/15）及 `node --check` 通过；静态资源随后在 v188 的真实浏览器回归中继续验证。静态缓存初始更新为 `?v=187` / `gomoku-shell-v119`；未提交、推送或部署。
+
+## 2026-12-13：多人重开与离场状态一致性 v186
+
+- 结束对局后若有玩家离开，服务端立即清除本轮重开投票；人数不足时拒绝新请求并广播明确提示。`RematchStateDto` 增加 `canRematch`，前端禁用不可用的重开按钮、移除误导性倒计时，并提示回大厅重新匹配。静态缓存更新为 `?v=186` / `gomoku-shell-v118`。
+- `MultiplayerRoomTest` 定向回归通过。真实双浏览器脚本最终 **21/21**：覆盖发起/撤回准备、倒计时、自动再开、390px固定操作区，以及对手离开后按钮禁用和旧客户端直发请求仍被拒绝；页面无脚本或控制台错误。首跑发现布局断言把隐藏的“匹配下一局”按钮也纳入高度检查，调整为仅度量可见按钮后完整重跑通过。
+- `pwsh -NoProfile -File scripts/verify-project.ps1 -SkipDocker -InProcessTests` 完整项目门禁通过：**127 类 / 1,180 项 Java 测试**，失败、错误和跳过均为 0；JavaScript 检查、协议/游戏库/元数据/结算/棋步/复盘专项及脚本语法检查均通过。Surefire 报告位于 `gomoku-game/gomoku-game/target/surefire-reports/`。`mvn -q -DskipTests package` 成功；JAR 为 **38,259,035 bytes**，SHA-256 `9E096D76BAFC2E8B547DF6C4B87B74EE0FBA63A0B50603D6F6434392BF476520`。`git diff --check` 通过。隔离服务、独立 Chrome 与数据目录均已关闭/保留在 `gomoku-game/gomoku-game/target/ui-rematch-v186-validation/`；未提交、推送或部署。
+
+## 2026-12-13：公开存档复盘分享与交互 v185
+
+- 公开复盘改用原生模态框，键盘焦点在弹窗内循环，Escape 关闭后返回打开记录的按钮。详情先显示加载状态；关闭或切换记录会取消旧请求，迟到响应不会重开弹窗。临时失败可原地重试；失效记录和零行动记录有独立反馈。
+- 分享链接保存当前复盘帧并兼容旧链接；非法或超出棋谱范围的帧安全解析/限界。剪贴板 API 与旧复制接口均失败时，显示可手动选择复制的链接，不再假报复制成功。静态缓存更新为 `?v=185` / `gomoku-shell-v117`。
+- `pwsh -NoProfile -File scripts/verify-project.ps1 -SkipDocker -InProcessTests` 全量通过：**127 类 / 1,179 项 Java**。生产复盘回归 **74/74**，房内及公开复盘控件 **37/37**，分享与匿名落地专项 **21/21**；骰子竞速/宝石拍卖的协议和浏览器专项分别 **27/27、28/28、28/28、25/25**，隔离环境检查 **5/5**。`node --check` 与 `git diff --check` 通过。
+- `mvn -q -DskipTests package` 通过；冻结 JAR 为 38,258,627 bytes，SHA-256 `71178771809E941577B02590189EA5E35C842DD2042D7EBA13C1BBCFEADF16D6`。浏览器证据：`gomoku-game/gomoku-game/target/v185-replay-controls/`、`gomoku-game/gomoku-game/target/v185-sharing-r2/` 与 `gomoku-game/gomoku-game/target/v185-dice-gem-replays/`。
+
+## 2026-12-13：骰子竞速与宝石拍卖公开存档复盘 v184
+
+- 骰子竞速按首骰揭晓和加掷结算两阶段还原，展示骰面、加掷或护盾保分、累计分和退赛。宝石拍卖按揭标轮次展示出价、并列中标或流拍、各席金币、三色收藏和组合奖励。两个面板共享按轮跳转；回到历史帧会隐藏后续揭晓信息。
+- 公开归档以实际结算为准：骰子新记录从阶段快照读取公开结果，不暴露原始选择；宝石仅在整轮揭标后回填出价。修复退赛触发揭标时，最后一手和结算效果未对齐的问题。旧格式只有在能确认已公开时才保留结果，无结构化数据则回退行动日志。
+- 静态资源缓存更新至 `?v=184` / `gomoku-shell-v116`。定向 Java 回归 **77/77**、生产复盘回归 **70/70**；完整项目门禁通过，**127 类 / 1,179 项 Java 测试**零失败、错误或跳过，日志为 `gomoku-game/gomoku-game/target/v184-gate.log`。`mvn -q -DskipTests package` 通过，JAR 为 38,257,197 bytes，SHA-256 `A7146B9DEDB2EB5CBBACFDA098ECCCBFE6D67062E8EBAB6363AE52395C7F665E`。
+- 隔离打包服务的真实 WebSocket、Chrome 和390px手机专项合计 **107 项**全部通过：骰子竞速26、宝石拍卖28、骰子UI28、宝石UI25，另有隔离服务/页面清理等 **5 项 harness 检查**通过，全程无浏览器或控制台错误。实测发现一个宝石拍卖协议脚本没有等待玩家端收到新一轮合法动作的同步边界；增加明确等待后整组重跑通过。手机复盘截图已检查，位于 `gomoku-game/gomoku-game/target/v184-dice-gem-replays-r2/shots/`。
+
 ## 2026-12-12：比大小公开存档独立牌桌复盘 v183
 
 - 新增 HIGH_CARD 专用公开存档复盘：逐帧呈现已完成轮次的牌值、王牌翻倍、得分和各席余牌；从引擎已揭晓轮次快照生成，不从仍在进行的暗选行动推断牌值。公开详情中的暗选牌值和王牌标记脱敏，原始服务端归档不变；旧记录无快照时保留原行动日志路径。

@@ -72,7 +72,8 @@ public class GemAuctionEngine implements GameEngine {
         revealed = false; lastEffects.clear(); bids[side] = bid;
         bidRecords[side] = history.size();
         // 前五列兼容旧战报；新增轮次、颜色、基础得分、组合奖励、回收金币。
-        history.add(new int[]{side, bid, 0, coins[side], gems[side], round + 1, getCurrentColor(), 0, 0, 0});
+        // 历史用于公共终局和归档；暗标仅在真正揭晓时回填，取消或提前终局不能泄漏。
+        history.add(new int[]{side, -2, 0, coins[side], gems[side], round + 1, getCurrentColor(), 0, 0, 0});
         log.add(nameOf(side) + " 已提交出价");
         currentTurn = firstAwaiting();
         if (currentTurn == 0) revealRound();
@@ -96,7 +97,7 @@ public class GemAuctionEngine implements GameEngine {
             lastBonuses[side] = collectionBonus(collections[side]) - bonusBefore;
             baseScores[side] += base; gems[side] += base + lastBonuses[side];
             int[] record = history.get(bidRecords[side]);
-            record[2] = base + lastBonuses[side]; record[3] = coins[side]; record[4] = gems[side];
+            record[1] = bid; record[2] = base + lastBonuses[side]; record[3] = coins[side]; record[4] = gems[side];
             record[7] = base; record[8] = lastBonuses[side]; record[9] = recovered;
             lastEffects.add(record.clone());
             if (result.charAt(result.length() - 1) != '：') result.append("；");

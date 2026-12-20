@@ -191,7 +191,11 @@ try {
   const barState = await mobile.eval(`(() => {
     const bar = document.getElementById('restart-bar');
     const status = document.getElementById('restart-rematch-status');
-    const buttons = Array.from(bar.querySelectorAll('button')).map(b => {
+    const buttons = Array.from(bar.querySelectorAll('button')).filter(b => {
+      const r = b.getBoundingClientRect();
+      const style = getComputedStyle(b);
+      return r.width > 0 && r.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+    }).map(b => {
       const r = b.getBoundingClientRect();
       return { text: b.textContent.trim(), height: Math.round(r.height), left: r.left, right: r.right };
     });
@@ -240,6 +244,25 @@ try {
     "document.getElementById('chat-messages').textContent.includes('撤回')")
     || await mobile.eval("document.getElementById('chat-messages').textContent.includes('撤回')"),
     JSON.stringify({ mobileStatus: cancelled }));
+
+  await mobile.eval('leaveRoom();');
+  await until(() => desktop.eval("rematchState && rematchState.canRematch===false"), '离场后同步房间人数不足');
+  const unavailable = await desktop.eval(`(() => {
+    const button = document.getElementById('gameover-restart');
+    const status = document.getElementById('rematch-status');
+    return { disabled: button.disabled, label: button.textContent, hidden: status.hidden,
+      text: status.textContent, countdowns: status.querySelectorAll('.rematch-countdown').length };
+  })()`);
+  check('对手离场后禁用重开并给出大厅匹配指引', unavailable.disabled
+    && unavailable.label.includes('人数不足') && !unavailable.hidden
+    && unavailable.text.includes('返回大厅后可重新匹配') && unavailable.countdowns === 0,
+    JSON.stringify(unavailable));
+  await desktop.eval("send({type:'RESTART'});");
+  await until(() => desktop.eval("document.getElementById('chat-messages').textContent.includes('人数不足')"),
+    '服务端拒绝缺席位重开');
+  check('旧客户端直接发起重开仍不会产生准备或倒计时', await desktop.eval(
+    "gameState==='OVER' && rematchState.pending===false && rematchState.readyPlayerIds.length===0"
+      + " && rematchState.expiresAt==null"));
 
   const errors = pages.flatMap(page => page.errors);
   check('双方页面无脚本异常或控制台错误', errors.length === 0, JSON.stringify(errors));

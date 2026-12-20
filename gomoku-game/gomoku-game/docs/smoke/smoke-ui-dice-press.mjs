@@ -168,9 +168,26 @@ try {
   await mobile.eval('document.getElementById("gameover-overlay").classList.remove("show");openRecordReplay('+JSON.stringify(record.id)+',"DICE_RACE")');
   await until(()=>mobile.eval('document.getElementById("replay-modal").classList.contains("show") && rmMoves.length==='+seq),'战报回放');
   await mobile.eval('rmSeek(rmMoves.length)');
-  check('存档回放显示首骰和护盾加掷记录',await mobile.eval('(()=>{const t=document.getElementById("rm-rpg-log").textContent;return t.includes("首骰")&&t.includes("护盾加掷")&&!t.includes("策略 5")})()'));
+  check('公开存档回放显示阶段牌桌与结算行动',await mobile.eval('(()=>{const status=document.getElementById("rm-dr-status").textContent;const round=document.getElementById("rm-dr-rounds").textContent;const log=document.getElementById("rm-dr-log").textContent;return status.includes("已结算 6 / 6 轮")&&document.getElementById("rm-dr-round-label").textContent.includes("得分结算")&&round.includes("总分")&&log.includes("护盾加掷")&&!log.includes("策略 5")})()'));
+  check('手机复盘不横向溢出，六个轮次均可触摸',await mobile.eval(`(() => {
+    const box = document.querySelector('.replay-modal-box'), buttons = [...document.querySelectorAll('#rm-round-nav button')];
+    return box.scrollWidth <= box.clientWidth + 1 && buttons.length === 6 && buttons.every(button => button.offsetHeight >= 44 && button.offsetWidth >= 44);
+  })()`));
+  await mobile.shot('dice-replay-mobile');
+  await click(mobile,'#rm-round-nav button:first-child',true);
+  await until(()=>mobile.eval('rmIndex === rmDiceRaceReplay.rounds[0].settledAtMoveCount'),'触摸回到首轮结算');
+  check('按轮跳转后可逐手回退到未揭晓帧',await mobile.eval(`(() => {
+    const selected = document.querySelector('#rm-round-nav button:first-child').getAttribute('aria-current');
+    rmSeek(1);
+    return selected === 'step' && !/冒险|稳健|追击|护盾加掷/.test(document.getElementById('rm-dr-log').textContent)
+      && document.getElementById('rm-dr-status').textContent.includes('暗选中');
+  })()`));
   check('旧四列棋谱仍可翻译',await mobile.eval('replayActionText("DICE_RACE",[1,0,4,10]).includes("稳健")'));
   check('页面无运行时或控制台错误',chrome.errors.length===0,chrome.errors);
+  await mobile.eval('window.__diceSavedView=rpgView;rpgView={...rpgView,players:[{side:1,name:"坏数据",score:0,active:true,answered:false,shieldAvailable:true}],legalActions:[99],round:99};renderDiceRacePanel()');
+  check('损坏骰子竞速快照清空旧牌桌与操作', await mobile.eval('document.getElementById("dice-progress").textContent==="等待竞速状态…"&&document.querySelectorAll("#dice-choices button,#dice-players > *").length===0'));
+  await mobile.eval('rpgView=window.__diceSavedView;delete window.__diceSavedView;renderDiceRacePanel()');
+  check('恢复有效骰子竞速快照后重新显示操作', await mobile.eval('document.querySelectorAll("#dice-choices button").length===3&&document.getElementById("dice-progress").textContent.includes("/")'));
   console.log('[ui-dice-press] PASS '+passed+'/'+passed);
 } catch(error) {
   console.error('[ui-dice-press] FAIL',error.stack);

@@ -79,6 +79,10 @@ await withGameBrowser('ui-bomb-cat', async ({ browser, ws, guest, check }) => {
     await host.eval('window.__bombVersion=actionVersion;actionVersion=String(actionVersion)+":next";renderBombCatPanel();true');
     check('局面版本变化会自动作废旧偷牌选择', await host.eval('document.getElementById("bomb-cat-target-choice").hidden && bombCatChoice === null'));
     await host.eval('actionVersion=window.__bombVersion;renderBombCatPanel();true');
+    await host.eval('window.__bombSavedView=rpgView;rpgView={...rpgView,players:[{side:1,name:"坏数据",handCount:1,active:true,extraTurns:0}],pendingReinsertSide:99};renderBombCatPanel();true');
+    check('损坏炸弹猫快照清空旧手牌与偷牌目标', await host.eval('document.getElementById("bomb-cat-turn").textContent==="等待开局…"&&document.querySelectorAll("#bomb-cat-hand .bomb-cat-card,#bomb-cat-players .bomb-cat-player").length===0&&document.getElementById("bomb-cat-target-choice").hidden'));
+    await host.eval('rpgView=window.__bombSavedView;delete window.__bombSavedView;renderBombCatPanel();true');
+    check('恢复有效炸弹猫快照后重新显示手牌与操作', await host.eval('document.querySelectorAll("#bomb-cat-hand .bomb-cat-card").length>0&&document.getElementById("bomb-cat-turn").textContent!=="等待开局…"'));
     await host.click('[data-bomb-index="' + favorIndex + '"]');
     await until(() => host.eval('!document.getElementById("bomb-cat-target-choice").hidden'), '重新打开目标选择器');
     await host.eval('window.__bombTarget=Number(document.querySelector("#bomb-cat-target-choice [data-bomb-target]").dataset.bombTarget);window.__bombTargetBefore=rpgView.players.find(p=>p.side===window.__bombTarget).handCount;true');

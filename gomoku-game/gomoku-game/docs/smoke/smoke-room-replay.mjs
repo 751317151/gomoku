@@ -18,6 +18,7 @@ function slice(from, to) {
 }
 const production = [slice('function deepCopyBoard(source) {', 'let cardAttackFrom ='),
   slice('let replayMode =', 'const RECONNECT_BASE_DELAY ='), slice('function mod()', 'let useBinary ='),
+  slice('function boardKeyboardPoint(row, col, module) {', 'function drawBoard() {'),
   slice('function drawBoard() {', '// 回合制 RPG 面板渲染'),
   slice('function handleGameSync(msg) {', 'function handleGameStart(msg) {'),
   slice('function handleGameStart(msg) {', 'function showSurrenderBtn() {'),
@@ -25,7 +26,7 @@ const production = [slice('function deepCopyBoard(source) {', 'let cardAttackFro
   slice('function enterReplay() {', 'let rmMoves ='),
   slice('function replayActionText(type, mv) {', '/** 按 rmIndex 重建盘面')].join('\n');
 const filename = 'app.js:room-replay';
-const context = createContext({ addEventListener() {} }); context.window = context;
+const context = createContext({ addEventListener() {}, keyboardCursor: null }); context.window = context;
 runInContext(catalog, context, { filename: 'games.js:room-replay' });
 const modules = context.GameModules;
 const canvasTypes = Object.keys(modules).filter(type => !modules[type].html);
@@ -100,10 +101,12 @@ function prepare(type = 'GOMOKU', { count = 2 } = {}) {
     if (key === 'fillText') return text => fixture.frame?.text.push(String(text));
     return () => {};
   } });
-  const canvas = get('board-canvas'); canvas.parentElement = element(); canvas.getContext = () => ctx;
-  Object.assign(context, { canvas, ctx,
+  const canvas = get('board-canvas'); canvas.parentElement = element(); canvas.getContext = () => ctx; canvas.tabIndex = -1;
+  const boardKeyboardStatus = get('board-keyboard-status');
+  Object.assign(context, { canvas, ctx, boardKeyboardStatus,
     sessionStorage: { getItem: key => session.get(key) ?? null, setItem: (key, value) => session.set(key, String(value)) },
-    document: { getElementById: get, createElement: tag => element(tag), querySelectorAll: selector => select([...nodes.values()], selector) },
+    document: { body: element('body'), getElementById: get, createElement: tag => element(tag), querySelectorAll: selector => select([...nodes.values()], selector) },
+    requestAnimationFrame(callback) { callback(); return ++nextTimer; },
     setInterval(callback, delay) { const id = ++nextTimer; timers.set(id, { callback, delay }); return id; },
     clearInterval(id) { cancelled.push(id); timers.delete(id); }, setTimeout() { return ++nextTimer; }, clearTimeout() {},
     alert: text => alerts.push(text), resetHighCardChoice() {}, resetBlackjackAction() {}, updateCheckersDrawProgress() {},

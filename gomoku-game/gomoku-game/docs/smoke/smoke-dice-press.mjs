@@ -59,9 +59,11 @@ try {
   check('观众不能获得可操作按钮',watcher.view.legalActions.length===0);
   let pressRounds=0, checkedHidden=false, checkedReconnect=false, usedShield=false;
   let checkedVersion=false, checkedDuplicate=false;
+  const rounds=[];
   const all = () => [...seats,watcher];
   async function sync(seq) { await until(()=>all().every(client=>client.seq===seq),'所有视角权威手数'); }
   for(let round=1;round<=6;round++) {
+    const beforeRound=watcher.view.players;
     const chooseVersion=seats[0].version;
     for(const [index,client] of seats.entries()) {
       const seq=client.seq+1; await client.action(1); await sync(seq);
@@ -72,6 +74,7 @@ try {
         assert.equal(client.version,chooseVersion);
       }
     }
+    const revealedAtMoveCount=watcher.seq;
     if(seats[0].view.phase==='PRESS') {
       pressRounds++;
       const pending=seats.filter(client=>client.view.legalActions.length);
@@ -119,6 +122,7 @@ try {
         assert.equal(now.shieldAvailable,action===5 ? false : old.shieldAvailable);
       }
     }
+    rounds.push({round,revealedAtMoveCount,settledAtMoveCount:watcher.seq,beforeRound,players:watcher.view.players});
     if(round<6) assert.ok(seats.every(client=>client.view.phase==='CHOOSE' && client.view.round===round+1));
   }
   await until(()=>all().every(client=>client.result),'六轮自然终局');
@@ -132,12 +136,54 @@ try {
   const games=await(await fetch(REST+'/api/games?gameType=DICE_RACE&limit=10')).json();
   const record=games.find(g=>g.roomId===watcher.room); assert.ok(record);
   const detail=await(await fetch(REST+'/api/games/'+record.id)).json();
-  check('持久化保留首骰加掷与最终总分',detail.moveHistory.length===watcher.seq
-    && detail.moveHistory.every(row=>row.length===8) && watcher.view.players.every(p=>
-      detail.moveHistory.filter(row=>row[0]===p.side).reduce((sum,row)=>sum+row[2],0)===p.score));
+  assert.deepEqual(detail.moveHistory,watcher.result.moveHistory.map(row=>[row[0],-2,0,0,row[4],0,0,0]));
+  check('公开行动仅保留席位与轮次，效果逐手留空',detail.moveEffects.length===watcher.seq
+    &&detail.moveEffects.every(effect=>Array.isArray(effect)&&effect.length===0));
+  const replay=detail.diceRaceReplay;
+  assert.equal(replay.rounds.length,rounds.length);
+  for(const live of rounds) {
+    const frame=replay.rounds[live.round-1];
+    assert.equal(frame.round,live.round);
+    assert.equal(frame.revealedAtMoveCount,live.revealedAtMoveCount);
+    assert.equal(frame.settledAtMoveCount,live.settledAtMoveCount);
+    assert.equal(frame.revealedPlayers.length,seats.length);
+    assert.equal(frame.settledPlayers.length,seats.length);
+    for(const now of live.players) {
+      const before=live.beforeRound.find(seat=>seat.side===now.side);
+      const revealed=frame.revealedPlayers.find(seat=>seat.side===now.side);
+      const settled=frame.settledPlayers.find(seat=>seat.side===now.side);
+      const pending=now.lastDice.includes(1)?0:now.lastRoll;
+      assert.deepEqual([revealed.choice,revealed.firstDie,revealed.secondDie,revealed.pendingScore],
+        [1,...now.lastDice,pending]);
+      assert.deepEqual([revealed.decision,revealed.push,revealed.roundScore,revealed.totalScore,revealed.shieldAvailable],
+        [-1,0,0,before.score,before.shieldAvailable]);
+      assert.deepEqual([settled.choice,settled.firstDie,settled.secondDie,settled.decision,settled.push,
+        settled.roundScore,settled.totalScore,settled.streak,settled.shieldAvailable],
+        [now.lastChoice,...now.lastDice,now.lastDecision,now.lastPush,now.lastRoundScore,now.score,now.streak,now.shieldAvailable]);
+    }
+  }
+  check('六轮首骰与结算帧对齐实战，终局总分和护盾符合逐轮结果',replay.terminalPlayers.length===seats.length
+    &&watcher.view.players.every(now=>{
+      const final=replay.terminalPlayers.find(seat=>seat.side===now.side);
+      return final.active && final.totalScore===now.score && final.shieldAvailable===now.shieldAvailable
+        &&replay.rounds.reduce((sum,frame)=>sum+frame.settledPlayers.find(seat=>seat.side===now.side).roundScore,0)===now.score;
+    }));
   for(const client of seats) client.send({type:'RESTART'});
   await until(()=>seats.every(client=>client.seq===0 && client.view.phase==='CHOOSE'),'全员再开');
   check('再来一局清空比分并恢复一次护盾',seats.every(client=>client.view.players.every(p=>p.score===0 && p.shieldAvailable)));
+  await seats[0].action(2); await sync(1);
+  for(const leaving of seats.slice(1)) {
+    leaving.send({type:'LEAVE'});
+    await until(()=>!player(watcher,leaving.side).active,'其他三席依次离场');
+  }
+  await until(()=>watcher.result?.moveHistory.length===1,'策略未揭晓时提前终局');
+  const rematches=await(await fetch(REST+'/api/games?gameType=DICE_RACE&limit=10')).json();
+  const cancelled=rematches.find(game=>game.roomId===watcher.room&&game.id!==record.id);assert.ok(cancelled);
+  const archived=await(await fetch(REST+'/api/games/'+cancelled.id)).json();
+  assert.deepEqual(archived.moveHistory,[[seats[0].side,-2,0,0,1,0,0,0]]);
+  assert.deepEqual(watcher.result.moveHistory,archived.moveHistory);
+  check('提前终局的策略在观战与归档均保持隐藏且不产生揭晓轮次',!('choice' in player(watcher,seats[0].side))
+    &&archived.diceRaceReplay.rounds.length===0&&archived.diceRaceReplay.terminalPlayers.every(seat=>seat.choice===-1&&seat.totalScore===0));
   check('全程无非预期协议错误',all().every(client=>!client.errors.length));
   console.log('[dice-press] PASS '+passed+'/'+passed);
 } catch(error) { console.error('[dice-press] FAIL',error.stack); process.exitCode=1; }

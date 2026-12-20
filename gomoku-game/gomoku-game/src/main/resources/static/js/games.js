@@ -3,6 +3,7 @@
 //
 // 每个模块提供：
 //   rows/cols        棋盘尺寸
+//   keyboardGrid     'intersection'/'cell'/'edge'/'column' 键盘坐标布局
 //   stepTime/total   计时默认值（与服务端引擎一致）
 //   footer           大厅/棋盘页脚说明
 //   canvasSize()     画布像素尺寸
@@ -165,6 +166,7 @@
     name: '五子棋',
     rows: 15, cols: 15,
     cell: 40, padding: 30,
+    keyboardGrid: 'intersection',
     stepTime: 30, totalTime: 300,
     footer: '15×15 标准五子棋 · 黑棋先手 · 五连即胜',
     rules: {
@@ -223,6 +225,7 @@
     name: '围棋 9路',
     rows: 9, cols: 9,
     cell: 50, padding: 34,
+    keyboardGrid: 'intersection',
     stepTime: 60, totalTime: 600,
     footer: '9×9 围棋 · 黑贴 7.5 目 · 双方连续停一手终局',
     rules: {
@@ -285,6 +288,7 @@
     name: '黑白棋',
     rows: 8, cols: 8,
     cell: 58, padding: 10,
+    keyboardGrid: 'cell',
     stepTime: 60, totalTime: 300,
     footer: '8×8 黑白棋 · 夹住翻转 · 终局子多者胜',
     rules: {
@@ -482,6 +486,7 @@
     name: '中国象棋',
     rows: 10, cols: 9,
     cell: 52, padding: 28,
+    keyboardGrid: 'intersection',
     stepTime: 60, totalTime: 600,
     footer: '9×10 中国象棋 · 红先行 · 将死或困毙获胜',
     rules: {
@@ -703,6 +708,7 @@
     name: '西洋跳棋',
     rows: 8, cols: 8,
     cell: 62, padding: 18,
+    keyboardGrid: 'cell',
     stepTime: 45, totalTime: 480,
     footer: '8×8 西洋跳棋 · 强制吃子与连吃 · 抵达底线升王',
     rules: {
@@ -880,6 +886,7 @@
     name: '斗兽棋',
     rows: 9, cols: 7,
     cell: 66, padding: 22,
+    keyboardGrid: 'cell',
     stepTime: 45, totalTime: 600,
     footer: '9×7 斗兽棋 · 红方先行 · 八兽相克 · 入对方兽穴获胜',
     rules: {
@@ -1091,6 +1098,7 @@
     name: '暗棋',
     rows: 4, cols: 8,
     cell: 78, padding: 30,
+    keyboardGrid: 'cell',
     stepTime: 30, totalTime: 600,
     footer: '4×8 暗棋 · 全部背面随机开局 · 翻子或走子 · 帅>仕>相>车>马>炮>兵',
     rules: {
@@ -1335,6 +1343,7 @@
   const FLIGHT_CHESS = {
     name: '飞行棋',
     rows: 15, cols: 15, cell: 30, padding: 6,
+    keyboardGrid: 'path',
     stepTime: 30, totalTime: 600,
     footer: '2–4 人 · 掷出 6 点起飞 · 撞回对手 · 四子到终点获胜',
     rules: {
@@ -1364,6 +1373,11 @@
         b[r][c] = (side + 1) * 10 + piece;
       }));
       return b;
+    },
+    isKeyboardCell(row, col) {
+      return (row === 7 && col === 7)
+        || FLIGHT_TRACK.some(([r, c]) => r === row && c === col)
+        || FLIGHT_BASES.some(cells => cells.some(([r, c]) => r === row && c === col));
     },
 
     // board 每格仅容纳一个值；历史快照的重复坐标才保留了叠子的全部身份。
@@ -1639,6 +1653,7 @@
   // 点格棋：9×9 编码中只接受边的坐标；方格归属由服务端 effects 更新。
   const DOTS_BOXES = {
     name: '点格棋', rows: 9, cols: 9, cell: 60, padding: 40, top: 136,
+    keyboardGrid: 'edge',
     minPlayers: 2, maxPlayers: 4, defaultPlayers: 2,
     stepTime: 30, totalTime: 600, icon: '▦',
     sides: [{icon:'red',label:'朱红'},{icon:'blue',label:'靛蓝'},{icon:'green',label:'松绿'},{icon:'purple',label:'紫棠'}],
@@ -1739,6 +1754,7 @@
     name: '终极井字棋',
     rows: 9, cols: 9,
     cell: 52, padding: 24, top: 64,
+    keyboardGrid: 'cell',
     stepTime: 45, totalTime: 600,
     icon: '⊞',
     sides: [{ icon: 'red', label: '叉' }, { icon: 'cyan', label: '圈' }],
@@ -1897,6 +1913,7 @@
     name: '四子棋',
     rows: 6, cols: 7,
     cell: 60, padding: 10,
+    keyboardGrid: 'column',
     stepTime: 30, totalTime: 300,
     footer: '7×6 四子棋 · 横竖斜四子连线获胜 · 落子下坠',
     rules: {

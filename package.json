@@ -1,0 +1,11 @@
+{
+  "name": "gomoku-game-frontend",
+  "private": true,
+  "scripts": {
+    "build:frontend": "tsc -p tsconfig.json",
+    "typecheck:frontend": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3"
+  }
+}

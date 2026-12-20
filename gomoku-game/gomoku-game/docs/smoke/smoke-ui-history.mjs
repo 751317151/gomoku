@@ -45,7 +45,8 @@ await withGameBrowser('ui-history', async ({ browser, ws, api, guest, check }) =
   check('真实公开对局行是带复盘说明的原生按钮', await page.eval('document.querySelectorAll("#recent-games-list button.record-row").length===1&&document.querySelector("#recent-games-list .record-row").getAttribute("aria-label").includes("9 手")'));
   for (const key of [['Enter', 'Enter', 13], [' ', 'Space', 32]]) {
     await page.eval('document.querySelector("#recent-games-list .record-row").focus()'); await page.key(...key);
-    await until(() => page.eval('document.getElementById("replay-modal").classList.contains("show")&&rmMoves.length===9'), '原生按键打开持久化复盘');
+    await until(() => page.eval('document.getElementById("replay-modal").classList.contains("show")&&rmMoves.length===9'
+      + '&&document.getElementById("rm-title").textContent.includes("五子棋")&&!document.getElementById("rm-content").hidden'), '原生按键打开持久化复盘');
     check('复盘可用' + key[1] + '打开真实九手棋谱', (await value('rm-title')).includes('五子棋'));
     await page.click('#replay-modal button[onclick="closeRecordReplay()"]');
   }

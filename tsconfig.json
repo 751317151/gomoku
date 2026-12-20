@@ -1,0 +1,26 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "lib": ["ES2020", "DOM"],
+    "module": "none",
+    "strict": true,
+    "ignoreDeprecations": "6.0",
+    "noEmitOnError": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "rootDir": "./gomoku-game/gomoku-game/src/main/typescript",
+    "outDir": "./gomoku-game/gomoku-game/src/main/resources/static/js"
+  },
+  "files": [
+    "./gomoku-game/gomoku-game/src/main/typescript/globals.d.ts",
+    "./gomoku-game/gomoku-game/src/main/typescript/lobby-games.ts",
+    "./gomoku-game/gomoku-game/src/main/typescript/lobby-leaderboard.ts",
+    "./gomoku-game/gomoku-game/src/main/typescript/lobby-history.ts",
+    "./gomoku-game/gomoku-game/src/main/typescript/room-waiting.ts",
+    "./gomoku-game/gomoku-game/src/main/typescript/account.ts",
+    "./gomoku-game/gomoku-game/src/main/typescript/high-card.ts",
+    "./gomoku-game/gomoku-game/src/main/typescript/blackjack.ts",
+    "./gomoku-game/gomoku-game/src/main/typescript/protocol-codec.ts",
+    "./gomoku-game/gomoku-game/src/main/typescript/hidden-info-games.ts"
+  ]
+}

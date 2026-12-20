@@ -9,6 +9,7 @@ import com.google.gson.JsonParser;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
 import io.netty.util.ReferenceCountUtil;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -103,7 +104,31 @@ class SimultaneousForfeitRoomTest {
                     assertTrue(view.getAsJsonArray("legalActions").isEmpty());
                     assertEquals(index == 0, first.has("decision"));
                     if (index == 0) assertEquals(DiceRaceEngine.ACTION_BANK, first.get("decision").getAsInt());
+                    JsonObject result = JsonParser.parseString(table.sync(index).getGameOver().getData()).getAsJsonObject();
+                    assertEquals(DiceRaceEngine.CHOICE_RISK, result.getAsJsonArray("moveHistory").get(0).getAsJsonArray().get(1).getAsInt());
+                    assertEquals(-2, result.getAsJsonArray("moveHistory").get(2).getAsJsonArray().get(1).getAsInt());
+                    assertTrue(result.getAsJsonArray("moveEffects").get(2).getAsJsonArray().isEmpty());
                 }
+            }
+        }
+    }
+
+    @Test
+    void diceStrategyBeforeFirstRollStaysPrivateThroughSurrenderAndReconnect() {
+        try (Table table = new Table(GameType.DICE_RACE, 2)) {
+            table.move(1, MoveCommand.action(DiceRaceEngine.CHOICE_CHASE));
+            table.clear();
+            table.room.surrender(table.players.get(1));
+            table.assertFinished(List.of(2), 1, "SURRENDER", -1);
+            for (int index = 0; index < table.viewers.size(); index++) {
+                GameSyncDto sync = table.sync(index);
+                JsonObject view = GSON.toJsonTree(sync.getView()).getAsJsonObject();
+                JsonObject first = view.getAsJsonArray("players").get(0).getAsJsonObject();
+                assertEquals(index == 0, first.has("choice"));
+                if (index == 0) assertEquals(DiceRaceEngine.CHOICE_CHASE, first.get("choice").getAsInt());
+                JsonObject result = JsonParser.parseString(sync.getGameOver().getData()).getAsJsonObject();
+                assertEquals(-2, result.getAsJsonArray("moveHistory").get(0).getAsJsonArray().get(1).getAsInt());
+                assertTrue(result.getAsJsonArray("moveEffects").get(0).getAsJsonArray().isEmpty());
             }
         }
     }

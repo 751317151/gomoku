@@ -166,6 +166,10 @@ try {
   const snapshot = () => a.eval('({roomId,mySessionId,myId,myStone,moveSeq,board})');
   const initial = await snapshot();
   check('开局收到真实盘面和可恢复席位', initial.board[7][7] === 1 && !!initial.mySessionId);
+  const heartbeatBefore = await a.eval('heartbeatAckAt');
+  await a.eval('sendHeartbeat();true');
+  await until(() => a.eval('heartbeatAckAt > ' + heartbeatBefore), '应用层心跳回执');
+  check('半开连接检测收到服务端应用层心跳回执', await a.eval('heartbeatAwaiting===false && heartbeatAckAt>' + heartbeatBefore));
 
   await a.eval('window.__oldSocket=ws;useBinary=true;ws.close()');
   await until(() => a.eval("ws!==window.__oldSocket && ws?.readyState===1 && gameState==='PLAYING' && reconnectAttempts===0"), '真实断连恢复');
