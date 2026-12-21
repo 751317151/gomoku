@@ -2374,10 +2374,19 @@ function showGame() {
   renderConnectionPresence();
   closeRules();
   hideInviteLanding();
-  document.getElementById('chat-messages').innerHTML = '<div class="chat-msg system">欢迎来到' + mod().name + '对战！</div>';
+  document.getElementById('chat-messages').innerHTML = '<div class="chat-msg system">' + gameChatWelcome() + '</div>';
   drawBoard();
   // 好友面板位于大厅下方；切屏后从顶部展示棋盘，避免沿用大厅滚动位置而落到聊天区。
   window.scrollTo(0, 0);
+}
+
+function gameChatName() {
+  const name = (typeof mod === 'function' && mod()?.name) || '棋战大厅';
+  return /对战$/.test(name) ? name : name + '对战';
+}
+
+function gameChatWelcome() {
+  return '欢迎来到' + gameChatName() + '！';
 }
 
 function refreshRooms() {
@@ -5639,7 +5648,7 @@ function restoreChatHistory(history) {
   container.replaceChildren();
   const welcome = document.createElement('div');
   welcome.className = 'chat-msg system';
-  welcome.textContent = '欢迎来到' + ((typeof mod === 'function' && mod()?.name) || '棋战大厅') + '对战！';
+  welcome.textContent = gameChatWelcome();
   container.appendChild(welcome);
   history.forEach(entry => {
     if (!entry || typeof entry.message !== 'string') return;

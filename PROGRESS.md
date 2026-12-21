@@ -1,5 +1,10 @@
 # 进度记录
 
+## 2026-12-20：聊天欢迎语去重 v240
+
+- 发现 UNO 真实牌桌聊天欢迎语显示为“欢迎来到 UNO 对战对战！”，根因是通用模板无条件在玩法名后追加“对战”。新增 gameChatName() / gameChatWelcome()，首次进入和重连恢复共用同一规则：玩法名已带“对战”时直接使用，否则追加一次。
+- 验证：node --check、npm run typecheck:frontend、git diff --check、Maven package -DskipTests 通过；真实 UNO 牌桌 DOM 检查欢迎语不再重复。
+- 静态资源更新为 ?v=240 / gomoku-shell-v172。
 ## 2026-12-20：对局状态播报语义 v239
 
 - 棋盘下方的 status-msg 补上标准 role=status、aria-live=polite 和 aria-atomic=true；当前回合、等待、重连、非法行动、认输和终局文案沿用原有 setStatusMsg，只增加辅助技术可感知的播报边界。
