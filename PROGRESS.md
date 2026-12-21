@@ -1,5 +1,12 @@
 # 进度记录
 
+## 2026-12-21：移动端聊天触控区与发送语义 v241
+
+- 390px 真实对局 DOM 测量发现聊天发送按钮宽 37px、最后一个“GG”快捷按钮宽约 35px；补齐聊天发送与快捷表情按钮的 `min-width: 44px`。
+- 发送按钮增加 `type=button`、`aria-label="发送消息"` 与 `title`，屏幕阅读器不再只读到符号“↑”。
+- 验证：node --check（app.js、sw.js）、npm run typecheck:frontend、Maven package -DskipTests、git diff --check；v241 隔离页面 390px 复测按钮均达到 44px，快捷和文字消息均实际发送成功。
+- 静态资源更新为 ?v=241 / gomoku-shell-v173。
+
 ## 2026-12-21：聊天欢迎语去重 v240
 
 - 发现 UNO 真实牌桌聊天欢迎语显示为“欢迎来到 UNO 对战对战！”，根因是通用模板无条件在玩法名后追加“对战”。新增 gameChatName() / gameChatWelcome()，首次进入和重连恢复共用同一规则：玩法名已带“对战”时直接使用，否则追加一次。
