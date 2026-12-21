@@ -2922,10 +2922,44 @@ function sendPass() {
   send({ type: 'PASS' });
 }
 
+const CHAT_SEND_INTERVAL_MS = 1000;
+let lastChatSentAt = 0;
+let chatStatusTimer = null;
+
+function setChatStatus(text) {
+  const status = document.getElementById('chat-status');
+  if (!status) return;
+  if (chatStatusTimer) clearTimeout(chatStatusTimer);
+  status.textContent = text;
+  status.hidden = !text;
+  chatStatusTimer = text ? setTimeout(() => {
+    status.textContent = '';
+    status.hidden = true;
+    chatStatusTimer = null;
+  }, 3000) : null;
+}
+
+function sendRoomChatMessage(text) {
+  const message = String(text || '').trim();
+  if (!message) return false;
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    setChatStatus('连接已断开，消息暂未发送');
+    return false;
+  }
+  if (lastChatSentAt && Date.now() - lastChatSentAt < CHAT_SEND_INTERVAL_MS) {
+    setChatStatus('发送间隔需 1 秒，请稍后重试');
+    return false;
+  }
+  send({ type: 'CHAT', message });
+  lastChatSentAt = Date.now();
+  setChatStatus('');
+  return true;
+}
+
 function sendQuickChat(text) {
   if (!['PLAYING', 'WAITING', 'OVER'].includes(gameState)) return;
   if (myId === 'SPECTATOR') return;
-  send({ type: 'CHAT', message: text });
+  sendRoomChatMessage(text);
 }
 
 /** 大厅实时人气：在线人数与对局数，让玩家判断现在是否有人一起玩 */
@@ -2944,10 +2978,10 @@ function loadOnlineStats() {
 
 function sendChat() {
   const input = document.getElementById('chat-input');
+  if (!input) return;
   const msg = input.value.trim();
   if (!msg) return;
-  send({ type: 'CHAT', message: msg });
-  input.value = '';
+  if (sendRoomChatMessage(msg)) input.value = '';
 }
 
 function surrender() {

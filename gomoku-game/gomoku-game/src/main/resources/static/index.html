@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="棋战大厅">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=241">
+<link rel="stylesheet" href="style.css?v=242">
 </head>
 <body>
 
@@ -1166,9 +1166,10 @@
       <button type="button" onclick="sendQuickChat('🤔 想想')" aria-label="想想">🤔 想想</button>
       <button type="button" onclick="sendQuickChat('GG 好局')" aria-label="好局">GG</button>
     </div>
+    <div class="chat-status" id="chat-status" role="status" aria-live="polite" aria-atomic="true" hidden></div>
     <div class="chat-input-row">
       <input class="chat-input" type="text" id="chat-input"
-        placeholder="发送消息..." maxlength="100"
+        placeholder="发送消息..." aria-label="聊天消息" maxlength="100"
         onkeydown="if(event.key==='Enter') sendChat()">
       <button class="chat-send" type="button" onclick="sendChat()" aria-label="发送消息" title="发送消息">↑</button>
     </div>
@@ -1176,16 +1177,16 @@
 
 </main>
 
-  <script src="js/games.js?v=241"></script>
-  <script src="js/hidden-info-games.js?v=241"></script>
-  <script src="js/protocol-codec.js?v=241"></script>
-  <script src="js/lobby-games.js?v=241"></script>
-  <script src="js/lobby-leaderboard.js?v=241"></script>
-  <script src="js/lobby-history.js?v=241"></script>
-  <script src="js/room-waiting.js?v=241"></script>
-  <script src="js/high-card.js?v=241"></script>
-  <script src="js/blackjack.js?v=241"></script>
-  <script src="js/account.js?v=241"></script>
-  <script src="app.js?v=241"></script>
+  <script src="js/games.js?v=242"></script>
+  <script src="js/hidden-info-games.js?v=242"></script>
+  <script src="js/protocol-codec.js?v=242"></script>
+  <script src="js/lobby-games.js?v=242"></script>
+  <script src="js/lobby-leaderboard.js?v=242"></script>
+  <script src="js/lobby-history.js?v=242"></script>
+  <script src="js/room-waiting.js?v=242"></script>
+  <script src="js/high-card.js?v=242"></script>
+  <script src="js/blackjack.js?v=242"></script>
+  <script src="js/account.js?v=242"></script>
+  <script src="app.js?v=242"></script>
 </body>
 </html>

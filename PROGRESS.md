@@ -1,5 +1,12 @@
 # 进度记录
 
+## 2026-12-21：聊天输入与限速反馈 v242
+
+- 真实对局 accessibility tree 中聊天输入框未显示可访问名称；HTML 仅有 placeholder。补充 `aria-label="聊天消息"`，保留原视觉提示。
+- 服务端聊天间隔为 1000ms，原前端发送后立即清空文字；现在将快捷和文字聊天统一按 1 秒冷却，连接断开或冷却中保留文字草稿并播报原因。
+- 验证：node --check（app.js、sw.js）、npm run typecheck:frontend、Maven package -DskipTests、git diff --check；隔离 JAR + Chrome/WebSocket **4/4**，验证可访问名称、冷却提示、草稿保留、1.1 秒后重发成功及浏览器无错误。
+- 静态资源更新为 ?v=242 / gomoku-shell-v174。
+
 ## 2026-12-21：移动端聊天触控区与发送语义 v241
 
 - 390px 真实对局 DOM 测量发现聊天发送按钮宽 37px、最后一个“GG”快捷按钮宽约 35px；补齐聊天发送与快捷表情按钮的 `min-width: 44px`。
