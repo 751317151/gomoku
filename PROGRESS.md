@@ -1,5 +1,11 @@
 # 进度记录
 
+## 2026-12-21：聊天记录动态播报语义 v243
+
+- 对局聊天记录容器标记为 `role=log`、名称“对局聊天记录”、`aria-live=polite` 与 `aria-relevant=additions text`，新增消息可以被辅助技术感知。
+- 验证：node --check（app.js、sw.js）、npm run typecheck:frontend、Maven package -DskipTests、git diff --check；隔离 JAR + Chrome/WebSocket **3/3**，确认 log 名称/播报属性、真实消息成为最新条目及浏览器无脚本错误。
+- 静态资源更新为 ?v=243 / gomoku-shell-v175。
+
 ## 2026-12-21：聊天输入与限速反馈 v242
 
 - 真实对局 accessibility tree 中聊天输入框未显示可访问名称；HTML 仅有 placeholder。补充 `aria-label="聊天消息"`，保留原视觉提示。

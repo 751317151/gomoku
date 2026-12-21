@@ -5,21 +5,21 @@
  * - 静态资源 stale-while-revalidate，弱网下秒开，同时后台更新；
  * - API 与 WebSocket 一律不缓存，避免把对局状态缓存成过期数据。
  */
-const CACHE_NAME = 'gomoku-shell-v174';
+const CACHE_NAME = 'gomoku-shell-v175';
 const SHELL = [
   '/',
   '/index.html',
-  '/style.css?v=242',
-  '/js/games.js?v=242',
-  '/js/hidden-info-games.js?v=242',
-  '/js/protocol-codec.js?v=242',
-  '/js/lobby-games.js?v=242', '/js/lobby-leaderboard.js?v=242',
-  '/js/lobby-history.js?v=242',
-  '/js/room-waiting.js?v=242',
-  '/js/high-card.js?v=242',
-  '/js/blackjack.js?v=242',
-  '/js/account.js?v=242',
-  '/app.js?v=242',
+  '/style.css?v=243',
+  '/js/games.js?v=243',
+  '/js/hidden-info-games.js?v=243',
+  '/js/protocol-codec.js?v=243',
+  '/js/lobby-games.js?v=243', '/js/lobby-leaderboard.js?v=243',
+  '/js/lobby-history.js?v=243',
+  '/js/room-waiting.js?v=243',
+  '/js/high-card.js?v=243',
+  '/js/blackjack.js?v=243',
+  '/js/account.js?v=243',
+  '/app.js?v=243',
   '/manifest.json',
   '/icons/icon-192.png',
   '/icons/icon-512.png'
