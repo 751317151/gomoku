@@ -615,6 +615,23 @@
     letter-spacing: 0.1em;
   }
 
+  .board-action-panel {
+    width: min(100%, 720px);
+    box-sizing: border-box;
+    padding: 0 8px;
+  }
+
+  .board-action-panel .status-area {
+    justify-content: center;
+    padding: 10px 8px;
+    text-align: center;
+  }
+
+  .board-action-panel #surrender-row {
+    box-sizing: border-box;
+    width: 100%;
+  }
+
   /* === LOBBY SCREEN === */
   #lobby-screen {
     display: none;
