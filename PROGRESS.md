@@ -1,5 +1,11 @@
 # 进度记录
 
+## 2026-12-20：对局状态播报语义 v239
+
+- 棋盘下方的 status-msg 补上标准 role=status、aria-live=polite 和 aria-atomic=true；当前回合、等待、重连、非法行动、认输和终局文案沿用原有 setStatusMsg，只增加辅助技术可感知的播报边界。
+- 验证：node --check、npm run typecheck:frontend、git diff --check、Maven package -DskipTests 通过；现有桌面/390px 对局页面保留原视觉与操作布局。
+- 静态资源更新为 ?v=239 / gomoku-shell-v171。
+
 ## 2026-12-20：对局操作条靠近棋盘 v238
 
 - 真实 390px 对局检查发现“你的回合”与认输/停一手/举报原先位于左栏房间信息之后，棋盘下方首屏无法直接找到；现在将状态和操作条放在棋盘脚注下方，保持同一 DOM id 和现有状态机，桌面与手机共用。

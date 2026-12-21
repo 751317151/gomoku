@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="棋战大厅">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=238">
+<link rel="stylesheet" href="style.css?v=239">
 </head>
 <body>
 
@@ -1145,7 +1145,7 @@
     </div>
     <div class="board-footer" id="board-footer">15×15 标准五子棋 · 黑棋先手</div>
     <div class="board-action-panel">
-      <div class="status-area waiting" id="status-msg">等待连接...</div>
+      <div class="status-area waiting" id="status-msg" role="status" aria-live="polite" aria-atomic="true">等待连接...</div>
       <div style="padding:4px 0 8px;display:none" id="surrender-row">
         <button class="leave-btn" id="pass-btn" onclick="sendPass()" style="display:none;width:100%;margin-bottom:6px;border-color:var(--accent2);color:var(--accent2)">停一手</button>
         <button class="leave-btn" id="surrender-btn" onclick="surrender()" style="width:100%;margin-bottom:6px;border-color:var(--accent);color:var(--accent)">认输</button>
@@ -1176,16 +1176,16 @@
 
 </main>
 
-  <script src="js/games.js?v=238"></script>
-  <script src="js/hidden-info-games.js?v=238"></script>
-  <script src="js/protocol-codec.js?v=238"></script>
-  <script src="js/lobby-games.js?v=238"></script>
-  <script src="js/lobby-leaderboard.js?v=238"></script>
-  <script src="js/lobby-history.js?v=238"></script>
-  <script src="js/room-waiting.js?v=238"></script>
-  <script src="js/high-card.js?v=238"></script>
-  <script src="js/blackjack.js?v=238"></script>
-  <script src="js/account.js?v=238"></script>
-  <script src="app.js?v=238"></script>
+  <script src="js/games.js?v=239"></script>
+  <script src="js/hidden-info-games.js?v=239"></script>
+  <script src="js/protocol-codec.js?v=239"></script>
+  <script src="js/lobby-games.js?v=239"></script>
+  <script src="js/lobby-leaderboard.js?v=239"></script>
+  <script src="js/lobby-history.js?v=239"></script>
+  <script src="js/room-waiting.js?v=239"></script>
+  <script src="js/high-card.js?v=239"></script>
+  <script src="js/blackjack.js?v=239"></script>
+  <script src="js/account.js?v=239"></script>
+  <script src="app.js?v=239"></script>
 </body>
 </html>
