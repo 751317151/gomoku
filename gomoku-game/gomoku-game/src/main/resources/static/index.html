@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="棋战大厅">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=246">
+<link rel="stylesheet" href="style.css?v=247">
 </head>
 <body>
 
@@ -724,11 +724,11 @@
       <div class="dm-title" id="admin-title">运营治理 · 举报处理</div>
       <button type="button" class="leave-btn" id="admin-close" onclick="closeAdmin()" aria-label="关闭治理后台">关闭</button>
     </div>
-    <div class="admin-tabs">
-      <button class="account-tab active" id="admin-tab-reports" onclick="switchAdminTab('reports')">举报处理</button>
-      <button class="account-tab" id="admin-tab-ops" onclick="switchAdminTab('ops')">运营数据</button>
-      <button class="account-tab" id="admin-tab-announce" onclick="switchAdminTab('announce')">公告管理</button>
-      <button class="account-tab" id="admin-tab-events" onclick="switchAdminTab('events')">活动加成</button>
+    <div class="admin-tabs" role="tablist" aria-label="治理后台分区">
+      <button type="button" role="tab" class="account-tab active" id="admin-tab-reports" aria-selected="true" tabindex="0" aria-controls="admin-pane-reports" onkeydown="handleAdminTabKey(event)" onclick="switchAdminTab('reports')">举报处理</button>
+      <button type="button" role="tab" class="account-tab" id="admin-tab-ops" aria-selected="false" tabindex="-1" aria-controls="admin-pane-ops" onkeydown="handleAdminTabKey(event)" onclick="switchAdminTab('ops')">运营数据</button>
+      <button type="button" role="tab" class="account-tab" id="admin-tab-announce" aria-selected="false" tabindex="-1" aria-controls="admin-pane-announce" onkeydown="handleAdminTabKey(event)" onclick="switchAdminTab('announce')">公告管理</button>
+      <button type="button" role="tab" class="account-tab" id="admin-tab-events" aria-selected="false" tabindex="-1" aria-controls="admin-pane-events" onkeydown="handleAdminTabKey(event)" onclick="switchAdminTab('events')">活动加成</button>
     </div>
     <div class="admin-body" id="admin-pane-reports">
       <div id="admin-status" class="report-hint">加载中…</div>
@@ -1179,16 +1179,16 @@
 
 </main>
 
-  <script src="js/games.js?v=246"></script>
-  <script src="js/hidden-info-games.js?v=246"></script>
-  <script src="js/protocol-codec.js?v=246"></script>
-  <script src="js/lobby-games.js?v=246"></script>
-  <script src="js/lobby-leaderboard.js?v=246"></script>
-  <script src="js/lobby-history.js?v=246"></script>
-  <script src="js/room-waiting.js?v=246"></script>
-  <script src="js/high-card.js?v=246"></script>
-  <script src="js/blackjack.js?v=246"></script>
-  <script src="js/account.js?v=246"></script>
-  <script src="app.js?v=246"></script>
+  <script src="js/games.js?v=247"></script>
+  <script src="js/hidden-info-games.js?v=247"></script>
+  <script src="js/protocol-codec.js?v=247"></script>
+  <script src="js/lobby-games.js?v=247"></script>
+  <script src="js/lobby-leaderboard.js?v=247"></script>
+  <script src="js/lobby-history.js?v=247"></script>
+  <script src="js/room-waiting.js?v=247"></script>
+  <script src="js/high-card.js?v=247"></script>
+  <script src="js/blackjack.js?v=247"></script>
+  <script src="js/account.js?v=247"></script>
+  <script src="app.js?v=247"></script>
 </body>
 </html>

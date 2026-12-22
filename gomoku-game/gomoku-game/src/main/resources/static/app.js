@@ -7264,11 +7264,30 @@ let opsLoaded = false;
 let announceAdminLoaded = false;
 let eventsAdminLoaded = false;
 
+function handleAdminTabKey(event) {
+  const ids = ['reports', 'ops', 'announce', 'events'];
+  const current = ids.findIndex(key => document.getElementById('admin-tab-' + key) === event.currentTarget);
+  if (current < 0) return;
+  let next = current;
+  if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (current + 1) % ids.length;
+  else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (current + ids.length - 1) % ids.length;
+  else if (event.key === 'Home') next = 0;
+  else if (event.key === 'End') next = ids.length - 1;
+  else return;
+  event.preventDefault();
+  const tab = document.getElementById('admin-tab-' + ids[next]);
+  switchAdminTab(ids[next]);
+  tab?.focus();
+}
+
 function switchAdminTab(tab) {
   const tabs = { reports: 'admin-tab-reports', ops: 'admin-tab-ops', announce: 'admin-tab-announce', events: 'admin-tab-events' };
   const panes = { reports: 'admin-pane-reports', ops: 'admin-pane-ops', announce: 'admin-pane-announce', events: 'admin-pane-events' };
   Object.keys(tabs).forEach(key => {
-    document.getElementById(tabs[key]).classList.toggle('active', key === tab);
+    const tabEl = document.getElementById(tabs[key]);
+    tabEl.classList.toggle('active', key === tab);
+    tabEl.setAttribute('aria-selected', String(key === tab));
+    tabEl.tabIndex = key === tab ? 0 : -1;
     document.getElementById(panes[key]).style.display = key === tab ? 'flex' : 'none';
   });
   if (tab === 'ops' && !opsLoaded) loadOps();

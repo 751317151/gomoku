@@ -1,5 +1,10 @@
 # 进度记录
 
+## 2026-12-22：治理后台分区键盘语义 v247
+
+- 静态审计发现治理后台四个分区按钮没有 tab 语义或方向键导航；补齐 tablist/tab、选中状态、关联面板和左右/上下/Home/End 键盘切换。
+- 验证：node --check（app.js、sw.js）、npm run typecheck:frontend、Maven package -DskipTests、git diff --check；隔离治理页面 **5/5**，确认 tab 属性、ArrowRight、End、Home、面板状态同步及浏览器无脚本错误。
+- 静态资源更新为 ?v=247 / gomoku-shell-v179。
 ## 2026-12-22：玩法卡片嵌套控件语义 v246
 
 - 隔离大厅审计确认 24 张玩法卡均为 `role=button`，每张内部含收藏/规则/人机原生按钮；这会形成嵌套交互语义。改为具名 `group`，补充卡片键盘快捷键说明，保留原键盘与点击选择逻辑。
