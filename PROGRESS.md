@@ -3,7 +3,7 @@
 ## 2026-12-22：公开房间卡操作语义 v248
 
 - 真实公开房卡在等待中包含“加入/观战”原生按钮，但房卡 div 的 aria-label 没有 role 因而不会形成有名称的语义分组，按钮类型也默认为 submit。补上具名 group（玩法/房号/状态/人数）及显式 `type=button`。
-- 验证：node --check（app.js、sw.js）、npm run typecheck:frontend、Maven package -DskipTests、git diff --check；隔离双身份公开房 **5/5**，验证分组名称、显式按钮类型、390px/320px 不横溢且 44×44 触控区；另用真实 Tab 键确认焦点从加入移到观战 **2/2**。
+- 验证：node --check（app.js、sw.js）、npm run typecheck:frontend、Maven package -DskipTests、git diff --check；隔离双身份公开房 **5/5**，真实 Tab 次序 **2/2**；扩展完整公开房流程 **8/8**，确认等待/进行中状态、从房卡加入开局、从进行中房卡观战、390px/320px 无溢出和 44×44 按钮，浏览器无脚本错误。
 - 静态资源更新为 ?v=248 / gomoku-shell-v180。
 ## 2026-12-22：治理后台分区键盘语义 v247
 
