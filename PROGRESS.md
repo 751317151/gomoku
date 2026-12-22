@@ -1,5 +1,10 @@
 # 进度记录
 
+## 2026-12-22：私聊记录动态播报语义 v250
+
+- 真实私聊弹窗的消息容器没有 `log/live` 语义；补齐 `role=log`、名称“私聊记录”、`aria-live=polite` 与 `aria-relevant=additions text`，不改变消息不落盘、未读徽标和焦点循环。
+- 验证：node --check（app.js、sw.js）、npm run typecheck:frontend、Maven package -DskipTests、git diff --check；隔离私聊 Chrome **5/5**，确认 log 属性、收发消息追加、Escape 关闭/焦点恢复及浏览器无脚本错误。
+- 静态资源更新为 ?v=250 / gomoku-shell-v182。
 ## 2026-12-22：推荐卡片键盘入口 v249
 
 - 静态交互审计发现推荐卡片整体有点击选择行为，但普通 `div` 无法通过 Tab 聚焦；补齐具名 group、Enter/空格快捷选择，并让内部两个按钮继续独立处理。
