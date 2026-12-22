@@ -13,7 +13,7 @@
 ## 2026-12-22：玩法卡片嵌套控件语义 v246
 
 - 隔离大厅审计确认 24 张玩法卡均为 `role=button`，每张内部含收藏/规则/人机原生按钮；这会形成嵌套交互语义。改为具名 `group`，补充卡片键盘快捷键说明，保留原键盘与点击选择逻辑。
-- 验证：npm run build:frontend、node --check（lobby-games.js、sw.js）、npm run typecheck:frontend、Maven package -DskipTests、git diff --check；隔离 JAR + Chrome **4/4**，确认无嵌套 role=button、Enter 选中玩法、收藏按钮独立工作及浏览器无脚本错误。
+- 验证：npm run build:frontend、node --check（lobby-games.js、sw.js）、npm run typecheck:frontend、Maven package -DskipTests、git diff --check；隔离 JAR + Chrome **4/4**，确认无嵌套 role=button、Enter 选中玩法、收藏按钮独立工作及浏览器无脚本错误。随后完整玩法库回归 **40/40**，覆盖24种玩法筛选/收藏/键盘交互、1280/390/320px 布局和筛选后真实双人 UNO 开局。
 - 静态资源更新为 ?v=246 / gomoku-shell-v178。
 ## 2026-12-22：好友码键盘入口 v245
 
