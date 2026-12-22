@@ -220,9 +220,9 @@ function buildGameSelector() {
         card.dataset.gameType = type;
         card.dataset.category = GAME_CATEGORY[type];
         card.tabIndex = 0;
-        card.setAttribute('role', 'button');
-        card.setAttribute('aria-pressed', String(selected));
-        card.setAttribute('aria-label', module.name + '：' + (module.footer || ''));
+        card.setAttribute('role', 'group');
+        card.setAttribute('aria-label', (selected ? '已选：' : '') + module.name + '：' + (module.footer || ''));
+        card.setAttribute('aria-keyshortcuts', 'Enter Space');
         const min = module.minPlayers || 2, max = module.maxPlayers || 2;
         card.innerHTML = `<div class="game-card-icon" aria-hidden="true">${module.icon}</div>
       <div class="game-card-name">${module.name}</div>

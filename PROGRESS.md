@@ -1,5 +1,10 @@
 # 进度记录
 
+## 2026-12-22：玩法卡片嵌套控件语义 v246
+
+- 隔离大厅审计确认 24 张玩法卡均为 `role=button`，每张内部含收藏/规则/人机原生按钮；这会形成嵌套交互语义。改为具名 `group`，补充卡片键盘快捷键说明，保留原键盘与点击选择逻辑。
+- 验证：npm run build:frontend、node --check（lobby-games.js、sw.js）、npm run typecheck:frontend、Maven package -DskipTests、git diff --check；隔离 JAR + Chrome **4/4**，确认无嵌套 role=button、Enter 选中玩法、收藏按钮独立工作及浏览器无脚本错误。
+- 静态资源更新为 ?v=246 / gomoku-shell-v178。
 ## 2026-12-22：好友码键盘入口 v245
 
 - 静态交互审计发现好友面板的“我的好友码”使用带 `onclick` 的 `span`，鼠标可点但不在键盘 Tab 顺序中。改为原生 `button`，补充名称和 focus/hover 状态。
