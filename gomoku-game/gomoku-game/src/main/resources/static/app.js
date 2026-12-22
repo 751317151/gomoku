@@ -4025,7 +4025,9 @@ function handleRoomList(msg) {
 
       const card = document.createElement('div');
       card.className = 'room-card';
-      card.setAttribute('aria-label', gameName + ' 房间 ' + String(r.roomId || ''));
+      card.setAttribute('role', 'group');
+      card.setAttribute('aria-label', gameName + '房间 ' + String(r.roomId || '') + '，' + stateText
+        + '，' + Number(r.playerCount || 0) + '/' + Number(r.targetPlayers || 2) + ' 人');
 
       const header = document.createElement('div');
       header.className = 'room-card-header';
@@ -4069,6 +4071,7 @@ function handleRoomList(msg) {
       // 只有真正的等待房能加入：FINISHED 也不可（服务端会拒绝，按钮不该先撒谎）
       if (isWaiting && !isFull) {
         const joinBtn = document.createElement('button');
+        joinBtn.type = 'button';
         joinBtn.className = 'btn-outline';
         joinBtn.textContent = '加入';
         const rid = r.roomId;
@@ -4078,6 +4081,7 @@ function handleRoomList(msg) {
       }
 
       const specBtn = document.createElement('button');
+      specBtn.type = 'button';
       specBtn.className = 'btn-outline';
       specBtn.style.cssText = 'border-color:#555;color:#ccc;';
       specBtn.textContent = '观战';
