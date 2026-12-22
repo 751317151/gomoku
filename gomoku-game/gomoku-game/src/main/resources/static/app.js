@@ -2720,7 +2720,7 @@ function renderRecommendations(rows) {
     + '<span>按当前等待、你的体验与最近热度推荐</span></div>'
     + '<div class="recommendation-list">' + rows.map(row => {
       const module = GameModules[row.gameType] || {};
-      return '<div class="recommendation-card" data-recommend="' + escHtml(row.gameType) + '">'
+      return '<div class="recommendation-card" data-recommend="' + escHtml(row.gameType) + '" role="group" tabindex="0" aria-keyshortcuts="Enter Space" aria-label="推荐' + escHtml(row.name || row.gameType) + '：' + escHtml(row.reason || '推荐玩法') + '">'
         + '<strong>' + escHtml(module.icon || '🎮') + ' ' + escHtml(row.name || row.gameType) + '</strong>'
         + '<small>' + escHtml(row.reason || '推荐玩法') + '</small>'
         + '<button type="button" class="recommendation-select" data-recommend-select="'
@@ -2732,6 +2732,12 @@ function renderRecommendations(rows) {
   el.querySelectorAll('.recommendation-card').forEach(card => {
     card.onclick = function (event) {
       if (event.target.closest('[data-recommend-play], [data-recommend-select]')) return;
+      selectRecommendedGame(card.dataset.recommend);
+    };
+    card.onkeydown = function (event) {
+      if (event.target.closest('[data-recommend-play], [data-recommend-select]')) return;
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
       selectRecommendedGame(card.dataset.recommend);
     };
   });

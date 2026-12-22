@@ -1,5 +1,10 @@
 # 进度记录
 
+## 2026-12-22：推荐卡片键盘入口 v249
+
+- 静态交互审计发现推荐卡片整体有点击选择行为，但普通 `div` 无法通过 Tab 聚焦；补齐具名 group、Enter/空格快捷选择，并让内部两个按钮继续独立处理。
+- 验证：node --check（app.js、sw.js）、npm run typecheck:frontend、Maven package -DskipTests、git diff --check；隔离大厅 **5/5**，确认推荐卡分组/Tab、Enter 选择、内部选择按钮、立即匹配流程及浏览器无脚本错误。
+- 静态资源更新为 ?v=249 / gomoku-shell-v181。
 ## 2026-12-22：公开房间卡操作语义 v248
 
 - 真实公开房卡在等待中包含“加入/观战”原生按钮，但房卡 div 的 aria-label 没有 role 因而不会形成有名称的语义分组，按钮类型也默认为 submit。补上具名 group（玩法/房号/状态/人数）及显式 `type=button`。
