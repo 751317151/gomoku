@@ -1,5 +1,11 @@
 # 进度记录
 
+## 2026-12-22：好友码键盘入口 v245
+
+- 静态交互审计发现好友面板的“我的好友码”使用带 `onclick` 的 `span`，鼠标可点但不在键盘 Tab 顺序中。改为原生 `button`，补充名称和 focus/hover 状态。
+- 验证：node --check（app.js、sw.js）、npm run typecheck:frontend、Maven package -DskipTests、git diff --check；隔离 JAR + Chrome **3/3**，确认好友码按钮可聚焦、Enter 打开我的名片及浏览器无脚本错误。
+- 静态资源更新为 ?v=245 / gomoku-shell-v177。
+
 ## 2026-12-22：常用输入可访问名称 v244
 
 - 静态审计发现登录/大厅常用输入主要依赖 placeholder；昵称、账号用户名/密码、房间号、好友搜索、私聊和举报说明补齐关联 label 或 `aria-label`。

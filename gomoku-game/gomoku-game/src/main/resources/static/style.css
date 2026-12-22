@@ -3767,7 +3767,8 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .friend-count { font-size: .78rem; color: var(--text-dim); }
 .friend-me-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin-bottom: 8px; background: rgba(212,168,67,.08); border: 1px solid var(--border); border-radius: 8px; font-size: .82rem; }
 .friend-me-label { color: var(--text-dim); white-space: nowrap; }
-.friend-code { flex: 1; color: var(--accent); font-weight: 700; letter-spacing: 2px; overflow-wrap: anywhere; user-select: all; }
+.friend-code { flex: 1; min-width: 0; padding: 0; border: 0; color: var(--accent); background: transparent; font: inherit; font-weight: 700; letter-spacing: 2px; text-align: left; overflow-wrap: anywhere; user-select: all; cursor: pointer; }
+.friend-code:hover, .friend-code:focus-visible { color: var(--accent2); text-decoration: underline; }
 .friend-add-row { display: flex; gap: 8px; margin-bottom: 10px; }
 .friend-add-row .btn-outline { white-space: nowrap; }
 .friend-requests { margin-bottom: 8px; }
