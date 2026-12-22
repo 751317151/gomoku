@@ -1,5 +1,11 @@
 # 进度记录
 
+## 2026-12-22：常用输入可访问名称 v244
+
+- 静态审计发现登录/大厅常用输入主要依赖 placeholder；昵称、账号用户名/密码、房间号、好友搜索、私聊和举报说明补齐关联 label 或 `aria-label`。
+- 验证：node --check（app.js、sw.js）、npm run typecheck:frontend、Maven package -DskipTests、git diff --check；隔离 JAR + Chrome/WebSocket **4/4**，确认登录页三类输入、大厅房号/好友搜索、私聊/举报说明名称，正常进入大厅且浏览器无脚本错误。
+- 静态资源更新为 ?v=244 / gomoku-shell-v176。
+
 ## 2026-12-22：聊天记录动态播报语义 v243
 
 - 对局聊天记录容器标记为 `role=log`、名称“对局聊天记录”、`aria-live=polite` 与 `aria-relevant=additions text`，新增消息可以被辅助技术感知。
