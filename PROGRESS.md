@@ -1,5 +1,11 @@
 # 进度记录
 
+## 2026-12-23：聊天送达确认与限流反馈 v251
+
+- 审计发现房间聊天与私聊共用服务端 Player.canSendChat 的 1 秒间隔，房间输入本地冷却未覆盖私聊；房间消息先乐观显示，私聊更会立即插入记录/清空输入，但限流会静默丢弃。新增共享本地冷却、请求编号、房间广播确认、私聊 sender ack 与带编号拒绝，只有确认后才显示为已发送并清空草稿。
+- 验证：node --check（app.js、sw.js）、npm run typecheck:frontend、Maven package -DskipTests、GameServerChatAnalyticsTest 通过；隔离 WebSocket/Chrome 聊天送达 **6/6**，覆盖房间 ack、服务端限流拒绝、冷却后重发、跨频道冷却、非好友私聊拒绝和草稿保护；隔离好友/私聊协议 **55/55**，包含旧式无请求编号兼容与新式私聊 ack；完整项目门禁随后以 cache version 251 通过。
+- 静态资源更新为 ?v=251 / gomoku-shell-v183。
+
 ## 2026-12-22：私聊记录动态播报语义 v250
 
 - 真实私聊弹窗的消息容器没有 `log/live` 语义；补齐 `role=log`、名称“私聊记录”、`aria-live=polite` 与 `aria-relevant=additions text`，不改变消息不落盘、未读徽标和焦点循环。

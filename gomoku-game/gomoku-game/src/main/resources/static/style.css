@@ -3806,6 +3806,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .dm-line.them span { background: rgba(255,255,255,.08); color: var(--text); }
 .dm-empty { color: var(--text-dim); font-size: .82rem; text-align: center; padding: 24px 0; }
 .dm-input-row { display: flex; gap: 8px; margin-top: 10px; }
+.dm-status { margin: 6px 0 0; color: var(--text-dim); font-size: .74rem; line-height: 1.45; }
 .dm-input-row input { flex: 1; min-width: 0; }
 .dm-badge { display: inline-block; min-width: 18px; padding: 1px 5px; border-radius: 9px; background: #c0392b; color: #fff; font-size: .7rem; text-align: center; }
 

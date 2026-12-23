@@ -1,5 +1,9 @@
 # 端到端冒烟脚本（真实 WebSocket 对局）
 
+## 聊天送达确认与草稿保护
+
+从应用目录运行 mvn -q -DskipTests package，再执行 node docs/smoke/smoke-ui-chat-delivery.mjs。隔离 Chrome + WebSocket 覆盖房间聊天成功回执、服务端 1 秒限流拒绝、冷却后重发，以及私聊共享冷却/非好友拒绝；确认拒收时文字草稿保留且不会显示成已发送。
+
 ## 原生对话框模态语义补齐 v235
 
 邀请和复盘使用原生 dialog，现显式带 aria-modal=true；现有邀请/复盘键盘与生命周期套件继续覆盖焦点、Escape 和关闭后还焦。缓存为 v235 / gomoku-shell-v167。

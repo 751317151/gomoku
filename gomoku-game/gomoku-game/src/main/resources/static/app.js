@@ -2931,6 +2931,46 @@ function sendPass() {
 const CHAT_SEND_INTERVAL_MS = 1000;
 let lastChatSentAt = 0;
 let chatStatusTimer = null;
+let chatRequestSequence = 0;
+const pendingRoomChats = new Map();
+const pendingDirectChats = new Map();
+
+function nextChatRequestId() {
+  do {
+    chatRequestSequence = chatRequestSequence >= 2147483647 ? 1 : chatRequestSequence + 1;
+  } while (pendingRoomChats.has(chatRequestSequence) || pendingDirectChats.has(chatRequestSequence));
+  return chatRequestSequence;
+}
+
+function rememberPendingChat(pending, onTimeout) {
+  pending.timer = setTimeout(() => {
+    if (!pendingRoomChats.delete(pending.id) && !pendingDirectChats.delete(pending.id)) return;
+    onTimeout();
+  }, 12000);
+}
+
+function finishPendingChat(map, id) {
+  const pending = map.get(id);
+  if (!pending) return null;
+  clearTimeout(pending.timer);
+  map.delete(id);
+  return pending;
+}
+
+function handleChatRequestError(msg) {
+  if (msg.data !== 'CHAT_REQUEST') return false;
+  const id = Number(msg.action);
+  if (!Number.isSafeInteger(id) || id <= 0) return false;
+  if (finishPendingChat(pendingRoomChats, id)) {
+    setChatStatus(msg.message || '消息未发送，请重试');
+    return true;
+  }
+  if (finishPendingChat(pendingDirectChats, id)) {
+    setDmStatus(msg.message || '私聊消息未发送，请重试');
+    return true;
+  }
+  return false;
+}
 
 function setChatStatus(text) {
   const status = document.getElementById('chat-status');
@@ -2945,7 +2985,7 @@ function setChatStatus(text) {
   }, 3000) : null;
 }
 
-function sendRoomChatMessage(text) {
+function sendRoomChatMessage(text, clearInputOnAck = false) {
   const message = String(text || '').trim();
   if (!message) return false;
   if (!ws || ws.readyState !== WebSocket.OPEN) {
@@ -2956,9 +2996,13 @@ function sendRoomChatMessage(text) {
     setChatStatus('发送间隔需 1 秒，请稍后重试');
     return false;
   }
-  send({ type: 'CHAT', message });
+  const id = nextChatRequestId();
+  const pending = { id, message, clearInputOnAck, timer: null };
+  pendingRoomChats.set(id, pending);
+  rememberPendingChat(pending, () => setChatStatus('消息确认超时，内容仍保留，请重试'));
+  send({ type: 'CHAT', action: id, message });
   lastChatSentAt = Date.now();
-  setChatStatus('');
+  setChatStatus('发送中…');
   return true;
 }
 
@@ -2987,7 +3031,7 @@ function sendChat() {
   if (!input) return;
   const msg = input.value.trim();
   if (!msg) return;
-  if (sendRoomChatMessage(msg)) input.value = '';
+  sendRoomChatMessage(msg, true);
 }
 
 function surrender() {
@@ -3837,6 +3881,7 @@ function handleMessage(msg) {
         setStatusMsg(msg.message || '登录凭证已更新，正在重新连接…', 'waiting');
         break;
       }
+      if (handleChatRequestError(msg)) break;
       // Silently handle reconnect failure — clear stale session
       if (msg.message && msg.message.includes('重连')) {
         mySessionId = null;
@@ -4857,11 +4902,20 @@ function renderGameoverRewards(beforeProgress, beforeQuests) {
 }
 
 function handleGameChat(msg) {
+  const requestId = Number(msg.action);
+  const pending = Number.isSafeInteger(requestId) && requestId > 0
+    ? finishPendingChat(pendingRoomChats, requestId) : null;
+  if (pending) {
+    const input = document.getElementById('chat-input');
+    if (pending.clearInputOnAck && input && input.value.trim() === pending.message) input.value = '';
+    if (pendingRoomChats.size === 0) setChatStatus('');
+  }
   // 举报确认走的是房间内 GAME_CHAT 通道，先让举报弹窗给出反馈
   if (/举报/.test(msg.message || '')) handleReportFeedback(msg);
   // 离线私聊回执：提示已保存，并标记该条为「待送达」而不是发送失败
   if (/离线消息/.test(msg.message || '')) {
-    setStatusMsg(msg.message, 'waiting');
+    if (dmOpenId) setDmStatus(msg.message);
+    else setStatusMsg(msg.message, 'waiting');
     return;
   }
   const isMe = msg.playerId === myId;
@@ -6745,6 +6799,7 @@ function openFriendChat(id) {
   dmOpenId = id;
   dmUnread[id] = 0;
   if (!dmHistory[id]) dmHistory[id] = [];
+  setDmStatus('');
   document.getElementById('dm-title').textContent = '与 ' + escHtml(friendNameOf(id)) + ' 私聊';
   modal.classList.add('show');
   document.body.classList.add('modal-open');
@@ -6805,18 +6860,50 @@ function renderDm() {
   box.scrollTop = box.scrollHeight;
 }
 
+function setDmStatus(text) {
+  const status = document.getElementById('dm-status');
+  if (!status) return;
+  status.textContent = text;
+  status.hidden = !text;
+}
+
 function sendDm() {
   const input = document.getElementById('dm-input');
   if (!input || !dmOpenId) return;
   const text = (input.value || '').trim();
   if (!text) return;
-  if (!dmHistory[dmOpenId]) dmHistory[dmOpenId] = [];
-  dmHistory[dmOpenId].push({ me: true, text });
-  renderDm();
-  input.value = '';
-  send({ type: 'DIRECT_MSG', data: dmOpenId, message: text });
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    setDmStatus('连接已断开，消息暂未发送');
+    return;
+  }
+  if (lastChatSentAt && Date.now() - lastChatSentAt < CHAT_SEND_INTERVAL_MS) {
+    setDmStatus('发送间隔需 1 秒，请稍后重试');
+    return;
+  }
+  const id = nextChatRequestId();
+  const pending = { id, target: dmOpenId, text, timer: null };
+  pendingDirectChats.set(id, pending);
+  rememberPendingChat(pending, () => setDmStatus('私聊确认超时，内容仍保留，请重试'));
+  send({ type: 'DIRECT_MSG', action: id, data: dmOpenId, message: text });
+  lastChatSentAt = Date.now();
+  setDmStatus('发送中…');
 }/** 收到好友私聊：弹窗开着就地渲染，否则累计未读徽标 + 提示一条 */
 function handleDirectMsg(msg) {
+  const requestId = Number(msg.action);
+  if (Number.isSafeInteger(requestId) && requestId > 0) {
+    const pending = finishPendingChat(pendingDirectChats, requestId);
+    if (!pending) return;
+    const target = String(msg.data || pending.target);
+    if (!dmHistory[target]) dmHistory[target] = [];
+    dmHistory[target].push({ me: true, text: msg.message || pending.text });
+    const input = document.getElementById('dm-input');
+    if (dmOpenId === target) {
+      renderDm();
+      if (input && input.value.trim() === pending.text) input.value = '';
+    }
+    if (pendingDirectChats.size === 0) setDmStatus('');
+    return;
+  }
   const from = msg.playerId;
   const text = msg.message || '';
   if (!from || !text) return;

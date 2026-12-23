@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="棋战大厅">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=250">
+<link rel="stylesheet" href="style.css?v=251">
 </head>
 <body>
 
@@ -664,6 +664,7 @@
       <button type="button" class="leave-btn" id="dm-close" onclick="closeDm()" aria-label="关闭私聊">关闭</button>
     </div>
     <div class="dm-messages" id="dm-messages" role="log" aria-label="私聊记录" aria-live="polite" aria-relevant="additions text" aria-atomic="false"></div>
+    <p class="dm-status" id="dm-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
     <div class="dm-input-row">
       <input id="dm-input" maxlength="200" placeholder="输入消息，回车发送…" aria-label="私聊消息" autocomplete="off" onkeydown="if (event.key === 'Enter') sendDm()">
       <button type="button" class="btn-outline" id="dm-send" onclick="sendDm()">发送</button>
@@ -1179,16 +1180,16 @@
 
 </main>
 
-  <script src="js/games.js?v=250"></script>
-  <script src="js/hidden-info-games.js?v=250"></script>
-  <script src="js/protocol-codec.js?v=250"></script>
-  <script src="js/lobby-games.js?v=250"></script>
-  <script src="js/lobby-leaderboard.js?v=250"></script>
-  <script src="js/lobby-history.js?v=250"></script>
-  <script src="js/room-waiting.js?v=250"></script>
-  <script src="js/high-card.js?v=250"></script>
-  <script src="js/blackjack.js?v=250"></script>
-  <script src="js/account.js?v=250"></script>
-  <script src="app.js?v=250"></script>
+  <script src="js/games.js?v=251"></script>
+  <script src="js/hidden-info-games.js?v=251"></script>
+  <script src="js/protocol-codec.js?v=251"></script>
+  <script src="js/lobby-games.js?v=251"></script>
+  <script src="js/lobby-leaderboard.js?v=251"></script>
+  <script src="js/lobby-history.js?v=251"></script>
+  <script src="js/room-waiting.js?v=251"></script>
+  <script src="js/high-card.js?v=251"></script>
+  <script src="js/blackjack.js?v=251"></script>
+  <script src="js/account.js?v=251"></script>
+  <script src="app.js?v=251"></script>
 </body>
 </html>

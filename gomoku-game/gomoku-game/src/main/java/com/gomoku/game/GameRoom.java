@@ -1543,12 +1543,25 @@ public class GameRoom {
 
     /** 返回是否实际接受了消息；指标只能记录通过成员与限流检查的聊天。 */
     public boolean handleChat(Player player, String message) {
+        return handleChat(player, message, -1);
+    }
+
+    /** 客户端 requestId 随接受的广播回传；限流拒收时带同一 id 返回错误。 */
+    public boolean handleChat(Player player, String message, int requestId) {
         lock.writeLock().lock();
         try {
             if (player == null || message == null || message.isEmpty()) return false;
             if ((!players.contains(player) && !spectators.contains(player))
                     || departed.contains(player.getId()) || !player.isConnected()) return false;
-            if (!player.canSendChat()) return false;
+            if (!player.canSendChat()) {
+                if (requestId <= 0) return false;
+                GameMessage error = new GameMessage(GameMessage.Type.ERROR);
+                error.setAction(requestId);
+                error.setData("CHAT_REQUEST");
+                error.setMessage("发送间隔需 1 秒，请稍后重试");
+                player.sendMessage(gson.toJson(error));
+                return false;
+            }
             Map<String, String> entry = new LinkedHashMap<>();
             entry.put("playerId", player.getId());
             entry.put("playerName", player.getName());
@@ -1560,6 +1573,7 @@ public class GameRoom {
             msg.setPlayerId(player.getId());
             msg.setPlayerName(player.getName());
             msg.setMessage(message);
+            msg.setAction(requestId);
             broadcastMessage(gson.toJson(msg));
             return true;
         } finally {

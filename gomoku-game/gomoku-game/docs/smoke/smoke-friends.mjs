@@ -66,7 +66,7 @@ function wsJoin(name, token, { create = false, roomId = null, gameType = 'GOMOKU
 function hallClient(name, token) {
   return new Promise((resolve) => {
     const ws = new WebSocket(WS_URL);
-    const st = { ws, name, events: [], dms: [], dmsSaved: [], errs: [], bound: false };
+    const st = { ws, name, events: [], dms: [], dmsSaved: [], chatRequests: [], errs: [], bound: false };
     ws.onopen = () => {
       // 绑定后立即 GET_ROOMS：服务端直接回一条 ROOM_LIST 作为「绑定成功」的确认信号
       ws.send(JSON.stringify({ type: 'HALL_BIND', playerName: name, guestToken: token }));
@@ -79,10 +79,13 @@ function hallClient(name, token) {
         try { payload = JSON.parse(m.data); } catch {}
         if (payload) st.events.push(payload);
       }
-      if (m.type === 'DIRECT_MSG') st.dms.push({ from: m.playerId, name: m.playerName, text: m.message });
+      if (m.type === 'DIRECT_MSG') st.dms.push({ from: m.playerId, name: m.playerName, text: m.message, action: m.action, target: m.data });
       if (m.type === 'GAME_CHAT' && /离线消息/.test(m.message || '')) st.dmsSaved.push(m.message);
       if (m.type === 'ROOM_LIST' && !st.bound) { st.bound = true; resolve(st); }
-      if (m.type === 'ERROR') { st.errs.push(m.message); }
+      if (m.type === 'ERROR') {
+        st.errs.push(m.message);
+        if (m.data === 'CHAT_REQUEST') st.chatRequests.push({ action: m.action, message: m.message });
+      }
     };
     // 冷启动放宽：15s 内没确认也算绑定失败返回，由断言判定
     setTimeout(() => { if (!st.bound) resolve(st); }, 15000);
@@ -286,7 +289,7 @@ try {
   // ============ 好友私聊（DIRECT_MSG） ============
 
   // 庚→辛 私聊：好友且在线，双向可达
-  hallG.ws.send(JSON.stringify({ type: 'DIRECT_MSG', data: h8.id, message: '辛你好，我是庚' }));
+  hallG.ws.send(JSON.stringify({ type: 'DIRECT_MSG', action: 501, data: h8.id, message: '辛你好，我是庚' }));
   const dmToH = await (async () => {
     const deadline = Date.now() + 4000;
     while (Date.now() < deadline) {
@@ -297,6 +300,16 @@ try {
     return null;
   })();
   check('好友在线私聊送达', !!dmToH && dmToH.name === '大厅庚', JSON.stringify(hallH.dms));
+  const dmAckG = await (async () => {
+    const deadline = Date.now() + 4000;
+    while (Date.now() < deadline) {
+      const hit = hallG.dms.find(d => d.action === 501 && d.target === h8.id && d.text === '辛你好，我是庚');
+      if (hit) return hit;
+      await new Promise(r => setTimeout(r, 100));
+    }
+    return null;
+  })();
+  check('发送方收到带请求编号的私聊成功回执', !!dmAckG && dmAckG.from === h7.id && dmAckG.name === '大厅庚', JSON.stringify(dmAckG));
 
   // 辛回复庚
   hallH.ws.send(JSON.stringify({ type: 'DIRECT_MSG', data: h7.id, message: '收到，我是辛' }));
@@ -314,18 +327,19 @@ try {
   // 限流：庚 1 秒内连发两条，只有第一条送达（与房间聊天同款静默限流）
   await new Promise(r => setTimeout(r, 1100)); // 等过限流窗口再开始
   const beforeCount = hallH.dms.filter(d => d.from === h7.id).length;
-  hallG.ws.send(JSON.stringify({ type: 'DIRECT_MSG', data: h8.id, message: '限流第一条' }));
-  hallG.ws.send(JSON.stringify({ type: 'DIRECT_MSG', data: h8.id, message: '限流第二条应被丢弃' }));
+  hallG.ws.send(JSON.stringify({ type: 'DIRECT_MSG', action: 502, data: h8.id, message: '限流第一条' }));
+  hallG.ws.send(JSON.stringify({ type: 'DIRECT_MSG', action: 503, data: h8.id, message: '限流第二条应被拒绝' }));
   await new Promise(r => setTimeout(r, 800));
   const afterCount = hallH.dms.filter(d => d.from === h7.id).length;
   const lastText = (hallH.dms.filter(d => d.from === h7.id).pop() || {}).text;
-  check('私聊 1 秒限流只送首条', afterCount === beforeCount + 1 && lastText === '限流第一条',
-    JSON.stringify({ beforeCount, afterCount, lastText }));
+  check('私聊 1 秒限流只送首条且明确拒绝第二条', afterCount === beforeCount + 1 && lastText === '限流第一条'
+    && hallG.chatRequests.some(item => item.action === 503 && item.message.includes('1 秒')),
+    JSON.stringify({ beforeCount, afterCount, lastText, chatRequests: hallG.chatRequests }));
 
   // 超长消息：服务端截断到 200 字（与房间聊天同款清洗）
   await new Promise(r => setTimeout(r, 1100));
   const longText = '甲'.repeat(300);
-  hallG.ws.send(JSON.stringify({ type: 'DIRECT_MSG', data: h8.id, message: longText }));
+  hallG.ws.send(JSON.stringify({ type: 'DIRECT_MSG', action: 504, data: h8.id, message: longText }));
   const longDm = await (async () => {
     const deadline = Date.now() + 4000;
     while (Date.now() < deadline) {
@@ -349,7 +363,7 @@ try {
   // 离线好友私聊：丁只有 REST 身份、没有 WS 连接 → 消息暂存，丁上线后投递
   await request('/api/friends/requests/' + h4.id + '/accept', { method: 'POST', ...auth(h1.token) });
   await new Promise(r => setTimeout(r, 1100)); // 过限流窗口
-  hallA.ws.send(JSON.stringify({ type: 'DIRECT_MSG', data: h4.id, message: '丁在线吗？' }));
+  hallA.ws.send(JSON.stringify({ type: 'DIRECT_MSG', action: 505, data: h4.id, message: '丁在线吗？' }));
   await new Promise(r => setTimeout(r, 700));
   check('离线私聊提示已保存', hallA.dmsSaved.some(t => t.includes('离线消息')),
     JSON.stringify(hallA.dmsSaved));

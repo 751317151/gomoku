@@ -448,13 +448,16 @@ public class GameServerHandler extends SimpleChannelInboundHandler<Object> {
         GameRoom room = roomManager.getRoomByPlayer(player);
         if (room == null) return;
         String text = NameSanitizer.sanitizeChat(msg.getMessage());
-        if (text == null) return;
-        // 禁言：仍可继续对局，只是发不出消息（含房间聊天与好友私聊）
-        if (moderation.isMuted(player.getIdentityId())) {
-            sendError(conn, "你已被禁言，暂时不能聊天");
+        if (text == null) {
+            sendRequestError(conn, msg, "消息为空或无效");
             return;
         }
-        if (room.handleChat(player, text) && analytics != null) analytics.recordRoomChat();
+        // 禁言：仍可继续对局，只是发不出消息（含房间聊天与好友私聊）
+        if (moderation.isMuted(player.getIdentityId())) {
+            sendRequestError(conn, msg, "你已被禁言，暂时不能聊天");
+            return;
+        }
+        if (room.handleChat(player, text, msg.getAction()) && analytics != null) analytics.recordRoomChat();
     }
 
     /**
@@ -525,8 +528,8 @@ public class GameServerHandler extends SimpleChannelInboundHandler<Object> {
     }
 
     /**
-     * 好友私聊：只允许好友之间、对方在线才送达（v1 不做离线消息，未送达有明确报错）。
-     * 与房间聊天同款清洗（去控制字符、200 字截断）与 1 秒限流（超限静默丢弃）。
+     * 好友私聊：只允许好友之间，对方离线时保存留言。
+     * 与房间聊天同款清洗（去控制字符、200 字截断）与 1 秒限流；requestId 用于确认或拒绝前端待发送草稿。
      * 接收方是连接级身份寻址：人在大厅或对局中都能收到。
      */
     private void handleDirectMsg(Channel conn, GameMessage msg) {
@@ -535,16 +538,22 @@ public class GameServerHandler extends SimpleChannelInboundHandler<Object> {
             sendError(conn, "请先进入大厅获取身份");
             return;
         }
-        if (!sender.canSendChat()) return; // 限流窗口内静默丢弃，与房间聊天一致
+        if (!sender.canSendChat()) {
+            sendRequestError(conn, msg, "发送间隔需 1 秒，请稍后重试");
+            return;
+        }
         String target = msg.getData();
         String text = NameSanitizer.sanitizeChat(msg.getMessage());
-        if (target == null || target.isEmpty() || text == null) return;
+        if (target == null || target.isEmpty() || text == null) {
+            sendRequestError(conn, msg, "私聊消息为空或无效");
+            return;
+        }
         if (moderation.isMuted(sender.getIdentityId())) {
-            sendError(conn, "你已被禁言，暂时不能私聊");
+            sendRequestError(conn, msg, "你已被禁言，暂时不能私聊");
             return;
         }
         if (!friends.areFriends(sender.getIdentityId(), target)) {
-            sendError(conn, "只能给好友发私聊");
+            sendRequestError(conn, msg, "只能给好友发私聊");
             return;
         }
         if (!roomManager.isIdentityOnline(target)) {
@@ -554,6 +563,7 @@ public class GameServerHandler extends SimpleChannelInboundHandler<Object> {
             saved.setRoomId(msg.getRoomId());
             saved.setPlayerName("系统");
             saved.setMessage("对方不在线，已保存为离线消息（上线后送达）");
+            sendDirectMessageAck(sender, target, text, msg.getAction());
             sender.sendMessage(gson.toJson(saved));
             logger.info("[AUDIT] offline_dm to={} from={} pending={}",
                     target, sender.getIdentityId(), pending);
@@ -564,6 +574,19 @@ public class GameServerHandler extends SimpleChannelInboundHandler<Object> {
         out.setPlayerName(sender.getName());
         out.setMessage(text);
         roomManager.sendToIdentity(target, out);
+        sendDirectMessageAck(sender, target, text, msg.getAction());
+    }
+
+    private void sendDirectMessageAck(Player sender, String target, String text, int requestId) {
+        // 旧客户端没有 requestId，不能把确认帧误当成一条新收到的私聊。
+        if (requestId <= 0) return;
+        GameMessage ack = new GameMessage(GameMessage.Type.DIRECT_MSG);
+        ack.setAction(requestId);
+        ack.setData(target);
+        ack.setPlayerId(sender.getIdentityId());
+        ack.setPlayerName(sender.getName());
+        ack.setMessage(text);
+        sender.sendMessage(gson.toJson(ack));
     }
 
     private void handleRestart(Channel conn) {
@@ -683,6 +706,19 @@ public class GameServerHandler extends SimpleChannelInboundHandler<Object> {
         GameMessage error = new GameMessage(GameMessage.Type.ERROR);
         error.setMessage(errorMsg);
         if (data != null) error.setData(data);
+        Player.sendMessageTo(conn, gson.toJson(error));
+    }
+
+    /** CHAT / DIRECT_MSG 的请求编号随错误返回，让前端保留被拒消息草稿。 */
+    private void sendRequestError(Channel conn, GameMessage request, String errorMsg) {
+        if (request.getAction() <= 0) {
+            sendError(conn, errorMsg);
+            return;
+        }
+        GameMessage error = new GameMessage(GameMessage.Type.ERROR);
+        error.setAction(request.getAction());
+        error.setData("CHAT_REQUEST");
+        error.setMessage(errorMsg);
         Player.sendMessageTo(conn, gson.toJson(error));
     }
 
