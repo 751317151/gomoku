@@ -3627,7 +3627,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .bomb-cat-special { display:flex; flex-direction:column; gap:8px; padding:12px; border:1px solid #d39243; border-radius:10px; background:#352316; }
 .bomb-cat-special strong { color:#ffd584; }
 .bomb-cat-special > div { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
-.bomb-cat-special button { padding:9px 6px; color:#f5e3c0; background:#5b3222; border:1px solid #ba7447; border-radius:8px; cursor:pointer; }
+.bomb-cat-special button { min-height:44px; padding:9px 6px; color:#f5e3c0; background:#5b3222; border:1px solid #ba7447; border-radius:8px; cursor:pointer; }
 .bomb-cat-players { display:grid; grid-template-columns:repeat(auto-fit,minmax(105px,1fr)); gap:8px; }
 .bomb-cat-player { display:flex; flex-direction:column; gap:4px; padding:9px 10px; border:1px solid #493839; border-radius:9px; background:#211b1c; font-size:.78rem; overflow-wrap:anywhere; }
 .bomb-cat-player.is-you { border-color:#e4a26c; }
@@ -3691,7 +3691,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .doudizhu-actions { display:flex; flex-wrap:wrap; gap:9px; align-items:center; }
 .doudizhu-actions button { min-height:44px; }
 .doudizhu-bids { display:flex; flex-wrap:wrap; gap:8px; }
-.doudizhu-bids button { padding:10px 14px; color:#f5e7c2; background:#2b4a39; border:1px solid #9e8c5b; border-radius:9px; cursor:pointer; }
+.doudizhu-bids button { min-height:44px; padding:10px 14px; color:#f5e7c2; background:#2b4a39; border:1px solid #9e8c5b; border-radius:9px; cursor:pointer; }
 .doudizhu-bids button:hover:not(:disabled) { background:#3a634c; }
 .doudizhu-bids button:disabled { opacity:.45; cursor:default; }
 .doudizhu-hand-label { color:#c9d7c8; font-size:.8rem; }
