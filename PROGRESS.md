@@ -1,5 +1,10 @@
 # 进度记录
 
+## 2026-12-23：玩法行动日志动态播报 v253
+
+- 静态审计发现多个实时玩法日志只有 aria-label，没有 role/live 语义；为 12 个行动日志容器补齐具名 log、polite 和 additions text 播报属性，保留原渲染与滚动行为。
+- 验证：node --check（app.js、sw.js）、npm run typecheck:frontend、Maven package -DskipTests、git diff --check；隔离日志属性回归 **2/2**，确认 12 个玩法日志具名 log/polite 语义及浏览器无脚本错误，完整项目门禁随后以 cache version 253 通过。
+- 静态资源更新为 ?v=253 / gomoku-shell-v185。
 ## 2026-12-23：派对玩法动态按钮触控区 v252
 
 - 静态样式审计发现 doudizhu-bids button 与 bomb-cat-special button 只有 padding，没有明确 44px 最小触控高度；补齐两类动态行动按钮的最小 44px 高度。

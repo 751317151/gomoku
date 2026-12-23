@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="棋战大厅">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=252">
+<link rel="stylesheet" href="style.css?v=253">
 </head>
 <body>
 
@@ -928,7 +928,7 @@
         </div>
         <div class="rpg-round" id="rpg-round">第 1 回合</div>
         <div class="rpg-actions" id="rpg-actions"></div>
-        <div class="rpg-log" id="rpg-log"></div>
+        <div class="rpg-log" id="rpg-log" role="log" aria-label="对战行动记录" aria-live="polite" aria-relevant="additions text" aria-atomic="false"></div>
       </div>
 
       <!-- 卡牌对战面板：同样与画布互斥显示 -->
@@ -950,7 +950,7 @@
           <button class="btn-endturn" id="card-endturn" onclick="sendEndTurn()">结束回合 →</button>
           <span class="card-attack-hint" id="card-attack-hint"></span>
         </div>
-        <div class="card-log" id="card-log"></div>
+        <div class="card-log" id="card-log" role="log" aria-label="卡牌行动记录" aria-live="polite" aria-relevant="additions text" aria-atomic="false"></div>
       </div>
 
       <div id="high-card-panel" class="high-card-panel" style="display:none" aria-live="polite"></div>
@@ -966,7 +966,7 @@
           <p>数量更大，或同数量点数更大。先选择，再确认。</p>
         </div>
         <section id="ld-reveal" class="ld-reveal" aria-label="上一轮开盅结果" hidden></section>
-        <div id="ld-log" class="ld-log" aria-label="对局日志"></div>
+        <div id="ld-log" class="ld-log" role="log" aria-label="对局日志" aria-live="polite" aria-relevant="additions text" aria-atomic="false"></div>
       </div>
 
       <section id="battleship-panel" class="battleship-table" style="display:none" aria-live="polite">
@@ -986,7 +986,7 @@
           <section class="battleship-sea"><div class="battleship-sea-head"><h3>搜索海域</h3><span>记录命中与落空</span></div><div id="bs-target-grid" class="battleship-grid" role="grid" aria-label="敌方海域"></div></section>
         </div>
         <div id="bs-last-action" class="battleship-last" aria-live="polite">雷达待命</div>
-        <div id="bs-log" class="battleship-log" aria-label="战况记录"></div>
+        <div id="bs-log" class="battleship-log" role="log" aria-label="战况记录" aria-live="polite" aria-relevant="additions text" aria-atomic="false"></div>
       </section>
 
       <div id="uno-panel" class="high-card-panel" style="display:none" aria-live="polite">
@@ -997,7 +997,7 @@
         <div id="uno-hand-hint" class="hand-caption">你的手牌 · 亮起的牌可以打出</div>
         <div id="uno-hand" class="high-card-hand"></div>
         <div class="card-actions-row"><button class="btn-endturn" id="uno-draw" onclick="sendAction(100)">摸一张</button><button class="btn-endturn" id="uno-draw-end" onclick="sendAction(102)" disabled>结束摸牌</button><button class="btn-endturn" id="uno-call" onclick="sendAction(101)" disabled>喊 UNO</button><button class="btn-endturn" id="uno-catch" onclick="sendUnoCatch()" disabled>抓 UNO</button><span id="uno-hint"></span></div>
-        <div id="uno-log" class="quiz-log"></div>
+        <div id="uno-log" class="quiz-log" role="log" aria-label="UNO 行动记录" aria-live="polite" aria-relevant="additions text" aria-atomic="false"></div>
       </div>
       <div id="doudizhu-panel" class="doudizhu-panel" style="display:none" aria-live="polite">
         <div class="doudizhu-head">
@@ -1016,7 +1016,7 @@
           <button class="btn-outline" id="ddz-pass" onclick="passDoudizhu()" disabled>过牌</button>
           <button class="btn-outline" id="ddz-hint-btn" onclick="hintDoudizhu()" disabled>提示</button>
         </div>
-        <div id="ddz-log" class="quiz-log"></div>
+        <div id="ddz-log" class="quiz-log" role="log" aria-label="斗地主行动记录" aria-live="polite" aria-relevant="additions text" aria-atomic="false"></div>
       </div>
       <!-- 取石子博弈面板 -->
       <div id="nim-panel" class="nim-panel" style="display:none">
@@ -1028,7 +1028,7 @@
           <span>拿走数量：</span>
           <div class="nim-take-btns" id="nim-take-btns"></div>
         </div>
-        <div class="nim-log" id="nim-log"></div>
+        <div class="nim-log" id="nim-log" role="log" aria-label="取石子行动记录" aria-live="polite" aria-relevant="additions text" aria-atomic="false"></div>
       </div>
 
       <!-- 答题对战面板 -->
@@ -1040,7 +1040,7 @@
         <div class="quiz-question" id="quiz-question">等待出题…</div>
         <div class="quiz-options" id="quiz-options"></div>
         <div class="quiz-status" id="quiz-status"></div>
-        <div class="quiz-log" id="quiz-log"></div>
+        <div class="quiz-log" id="quiz-log" role="log" aria-label="答题行动记录" aria-live="polite" aria-relevant="additions text" aria-atomic="false"></div>
       </div>
       <div id="dice-race-panel" class="dice-race-panel" style="display:none" aria-live="polite">
         <div class="dice-eyebrow">六轮竞速 · 风险与时机</div>
@@ -1050,7 +1050,7 @@
         <div class="dice-race-sub" id="dice-status">等待所有玩家选择策略…</div>
         <div class="dice-choices" id="dice-choices"></div>
         <div class="high-card-score" id="dice-players"></div>
-        <div class="quiz-log" id="dice-log"></div>
+        <div class="quiz-log" id="dice-log" role="log" aria-label="骰子竞速行动记录" aria-live="polite" aria-relevant="additions text" aria-atomic="false"></div>
       </div>
       <div id="blackjack-panel" class="blackjack-panel" style="display:none">
         <div class="quiz-head"><span class="quiz-progress" id="bj-status" role="status">等待开局…</span><span class="quiz-score" id="bj-dealer"></span></div>
@@ -1060,7 +1060,7 @@
         <div class="card-actions-row" id="bj-actions" aria-describedby="bj-hint"><button class="btn-endturn" id="bj-hit" onclick="submitBlackjackAction(0)" disabled>要牌</button><button class="btn-endturn" id="bj-stand" onclick="submitBlackjackAction(1)" disabled>停牌</button></div>
           <p id="bj-hint" role="status"></p>
           <details class="bj-help"><summary>怎样算点数与胜负？</summary><p>A 可算 1 或 11，J/Q/K 算 10。软点数含一张算 11 的 A，超点时会自动改算 1；硬点数没有这层缓冲。起手两张 21 点叫黑杰克，胜过补牌得到的 21 点；双方都是黑杰克才平局。其他同点平局，爆牌或离场判负。每席独立与庄家比点，休闲局不计排位。</p></details>
-        <div class="quiz-log" id="bj-log"></div>
+        <div class="quiz-log" id="bj-log" role="log" aria-label="21 点行动记录" aria-live="polite" aria-relevant="additions text" aria-atomic="false"></div>
       </div>
       <div id="gem-auction-panel" class="dice-race-panel" style="display:none" aria-live="polite">
         <div class="gem-eyebrow">THE COLLECTION · 五轮收藏拍卖</div>
@@ -1071,7 +1071,7 @@
         <div class="dice-race-sub" id="gem-status">等待所有玩家暗投金币…</div>
         <div class="gem-bids" id="gem-bids"></div>
         <div class="high-card-score" id="gem-players"></div>
-        <div class="quiz-log" id="gem-log"></div>
+        <div class="quiz-log" id="gem-log" role="log" aria-label="宝石拍卖行动记录" aria-live="polite" aria-relevant="additions text" aria-atomic="false"></div>
       </div>
       <div id="bomb-cat-panel" class="bomb-cat-panel" style="display:none" aria-live="polite">
         <div class="bomb-cat-head">
@@ -1088,7 +1088,7 @@
         </div>
         <div id="bomb-cat-target-choice" class="bomb-cat-target-choice" role="group" aria-label="偷牌目标" hidden></div>
         <div id="bomb-cat-peek" class="bomb-cat-peek" hidden></div>
-        <div id="bomb-cat-log" class="quiz-log"></div>
+        <div id="bomb-cat-log" class="quiz-log" role="log" aria-label="炸弹猫行动记录" aria-live="polite" aria-relevant="additions text" aria-atomic="false"></div>
       </div>
       <div id="gameover-overlay" role="dialog" aria-modal="true" aria-labelledby="gameover-result" aria-describedby="gameover-sub">
         <div class="gameover-content" id="gameover-content" tabindex="-1" aria-label="本局结算详情">
@@ -1180,16 +1180,16 @@
 
 </main>
 
-  <script src="js/games.js?v=252"></script>
-  <script src="js/hidden-info-games.js?v=252"></script>
-  <script src="js/protocol-codec.js?v=252"></script>
-  <script src="js/lobby-games.js?v=252"></script>
-  <script src="js/lobby-leaderboard.js?v=252"></script>
-  <script src="js/lobby-history.js?v=252"></script>
-  <script src="js/room-waiting.js?v=252"></script>
-  <script src="js/high-card.js?v=252"></script>
-  <script src="js/blackjack.js?v=252"></script>
-  <script src="js/account.js?v=252"></script>
-  <script src="app.js?v=252"></script>
+  <script src="js/games.js?v=253"></script>
+  <script src="js/hidden-info-games.js?v=253"></script>
+  <script src="js/protocol-codec.js?v=253"></script>
+  <script src="js/lobby-games.js?v=253"></script>
+  <script src="js/lobby-leaderboard.js?v=253"></script>
+  <script src="js/lobby-history.js?v=253"></script>
+  <script src="js/room-waiting.js?v=253"></script>
+  <script src="js/high-card.js?v=253"></script>
+  <script src="js/blackjack.js?v=253"></script>
+  <script src="js/account.js?v=253"></script>
+  <script src="app.js?v=253"></script>
 </body>
 </html>
