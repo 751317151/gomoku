@@ -3768,6 +3768,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .friend-me-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin-bottom: 8px; background: rgba(212,168,67,.08); border: 1px solid var(--border); border-radius: 8px; font-size: .82rem; }
 .friend-me-label { color: var(--text-dim); white-space: nowrap; }
 .friend-code { flex: 1; min-width: 0; padding: 0; border: 0; color: var(--accent); background: transparent; font: inherit; font-weight: 700; letter-spacing: 2px; text-align: left; overflow-wrap: anywhere; user-select: all; cursor: pointer; }
+.friend-code-copy { min-width: 44px; padding: 2px 8px; }
 .friend-code:hover, .friend-code:focus-visible { color: var(--accent2); text-decoration: underline; }
 .friend-add-row { display: flex; gap: 8px; margin-bottom: 10px; }
 .friend-add-row .btn-outline { white-space: nowrap; }
@@ -4149,7 +4150,7 @@ header {
 .online-count { margin-left: 2px; padding: 5px 9px; border: 1px solid rgba(114, 198, 154, .22); border-radius: 999px; color: #9bd8b6; background: rgba(55, 127, 86, .12); font: 600 .67rem 'JetBrains Mono', monospace; }
 .lobby-actions { gap: 7px; }
 .lobby-actions .btn-outline,
-.lobby-actions .btn-solo-top { min-height: 40px; padding: 7px 12px; border-radius: 8px; border-color: rgba(190, 205, 174, .23); color: #d3dbc9; background: rgba(13, 39, 31, .65); font-size: .76rem; }
+.lobby-actions .btn-solo-top { min-height: 44px; padding: 7px 12px; border-radius: 8px; border-color: rgba(190, 205, 174, .23); color: #d3dbc9; background: rgba(13, 39, 31, .65); font-size: .76rem; }
 .lobby-actions .btn-outline:hover,
 .lobby-actions .btn-solo-top:hover { border-color: rgba(217, 182, 107, .58); color: var(--accent2); background: rgba(217, 182, 107, .1); }
 .player-count-label { padding: 6px 9px; border: 1px solid rgba(190, 205, 174, .16); border-radius: 8px; color: #a8b9aa; background: rgba(12, 35, 28, .62); font-size: .74rem; }
@@ -4391,7 +4392,7 @@ header {
 
 #room-list-refresh-inline,
 #room-list-refresh {
-  min-height: 40px;
+  min-height: 44px;
   padding: 7px 12px;
   border-radius: 8px;
 }
@@ -4400,6 +4401,13 @@ header {
 #room-list-refresh-inline:disabled {
   cursor: wait;
   opacity: .58;
+}
+
+@media (max-width: 600px) {
+  #room-list-refresh,
+  #room-list-refresh-inline {
+    min-height: 44px;
+  }
 }
 
 .room-lobby-panel > .room-list {
