@@ -4903,7 +4903,7 @@ function renderGameoverRewards(beforeProgress, beforeQuests) {
 
 function handleGameChat(msg) {
   const requestId = Number(msg.action);
-  const pending = Number.isSafeInteger(requestId) && requestId > 0
+  const pending = msg.playerId === myId && Number.isSafeInteger(requestId) && requestId > 0
     ? finishPendingChat(pendingRoomChats, requestId) : null;
   if (pending) {
     const input = document.getElementById('chat-input');
