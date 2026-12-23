@@ -1,5 +1,10 @@
 # 进度记录
 
+## 2026-12-23：席位名片触控区 v254
+
+- 390px 全对局按钮审计发现席位“名片”按钮宽约 32px、高 44px；补齐 min-width:44px，避免手机横向触控目标过窄。
+- 验证：node --check（app.js、sw.js）、npm run typecheck:frontend、Maven package -DskipTests、git diff --check；隔离 390px 对局全按钮审计 **2/2**，确认所有可见按钮达到 44×44 且浏览器无脚本错误；完整项目门禁随后以 cache version 254 通过。
+- 静态资源更新为 ?v=254 / gomoku-shell-v186。
 ## 2026-12-23：玩法行动日志动态播报 v253
 
 - 静态审计发现多个实时玩法日志只有 aria-label，没有 role/live 语义；为 12 个行动日志容器补齐具名 log、polite 和 additions text 播报属性，保留原渲染与滚动行为。
