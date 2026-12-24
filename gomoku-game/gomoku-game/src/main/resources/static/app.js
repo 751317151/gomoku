@@ -7846,11 +7846,33 @@ function trapAchievementFocus(event) {
   return false;
 }
 
+function handleAchievementTabKey(event) {
+  const filters = ['all', 'unlocked', 'locked'];
+  const current = filters.findIndex(filter => document.getElementById('achv-tab-' + filter) === event.currentTarget);
+  if (current < 0) return;
+  let next = current;
+  if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (current + 1) % filters.length;
+  else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (current + filters.length - 1) % filters.length;
+  else if (event.key === 'Home') next = 0;
+  else if (event.key === 'End') next = filters.length - 1;
+  else return;
+  event.preventDefault();
+  const tab = document.getElementById('achv-tab-' + filters[next]);
+  setAchievementFilter(filters[next]);
+  tab?.focus({ preventScroll: true });
+}
+
 function setAchievementFilter(filter) {
   achievementFilter = filter;
   document.querySelectorAll('.achv-tab').forEach(btn => {
-    btn.classList.toggle('active', btn.getAttribute('data-filter') === filter);
+    const active = btn.getAttribute('data-filter') === filter;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', String(active));
+    btn.tabIndex = active ? 0 : -1;
   });
+  const panel = document.getElementById('achv-wall');
+  const activeTab = document.getElementById('achv-tab-' + filter);
+  if (panel && activeTab) panel.setAttribute('aria-labelledby', activeTab.id);
   renderAchievementWall();
 }
 

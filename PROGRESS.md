@@ -1,5 +1,11 @@
 # 进度记录
 
+## 2026-12-24：成就墙筛选标签键盘语义 v259
+
+- 成就墙三个筛选标签补齐 role=tab、aria-selected、aria-controls 和单一 Tab stop；支持左右/上下方向键、Home、End 切换并同步筛选结果。
+- 成就内容区补齐 tabpanel 语义，保留点击筛选、Escape 关闭和弹窗焦点循环。
+- 静态资源更新为 ?v=259 / gomoku-shell-v191。
+
 ## 2026-12-24：每日任务领取触控区 v258
 
 - 动态任务状态审计发现 `.quest-claim` 只有 28px 高，移动端全局按钮规则无法覆盖该类；补齐移动端 `min-width/min-height:44px`。

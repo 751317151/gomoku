@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="棋战大厅">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=258">
+<link rel="stylesheet" href="style.css?v=259">
 </head>
 <body>
 
@@ -612,11 +612,11 @@
       <button type="button" class="leave-btn" id="achv-close" onclick="closeAchievementWall()" aria-label="关闭成就墙">关闭</button>
     </div>
     <div class="achv-tabs" role="tablist" aria-label="成就筛选">
-      <button class="achv-tab active" data-filter="all" onclick="setAchievementFilter('all')">全部</button>
-      <button class="achv-tab" data-filter="unlocked" onclick="setAchievementFilter('unlocked')">已解锁</button>
-      <button class="achv-tab" data-filter="locked" onclick="setAchievementFilter('locked')">未解锁</button>
+      <button type="button" role="tab" class="achv-tab active" id="achv-tab-all" data-filter="all" aria-selected="true" tabindex="0" aria-controls="achv-wall" onkeydown="handleAchievementTabKey(event)" onclick="setAchievementFilter('all')">全部</button>
+      <button type="button" role="tab" class="achv-tab" id="achv-tab-unlocked" data-filter="unlocked" aria-selected="false" tabindex="-1" aria-controls="achv-wall" onkeydown="handleAchievementTabKey(event)" onclick="setAchievementFilter('unlocked')">已解锁</button>
+      <button type="button" role="tab" class="achv-tab" id="achv-tab-locked" data-filter="locked" aria-selected="false" tabindex="-1" aria-controls="achv-wall" onkeydown="handleAchievementTabKey(event)" onclick="setAchievementFilter('locked')">未解锁</button>
     </div>
-    <div class="achv-wall" id="achv-wall" aria-live="polite"></div>
+    <div class="achv-wall" id="achv-wall" role="tabpanel" aria-labelledby="achv-tab-all" aria-live="polite"></div>
   </div>
 </div>
 
@@ -1180,16 +1180,16 @@
 
 </main>
 
-  <script src="js/games.js?v=258"></script>
-  <script src="js/hidden-info-games.js?v=258"></script>
-  <script src="js/protocol-codec.js?v=258"></script>
-  <script src="js/lobby-games.js?v=258"></script>
-  <script src="js/lobby-leaderboard.js?v=258"></script>
-  <script src="js/lobby-history.js?v=258"></script>
-  <script src="js/room-waiting.js?v=258"></script>
-  <script src="js/high-card.js?v=258"></script>
-  <script src="js/blackjack.js?v=258"></script>
-  <script src="js/account.js?v=258"></script>
-  <script src="app.js?v=258"></script>
+  <script src="js/games.js?v=259"></script>
+  <script src="js/hidden-info-games.js?v=259"></script>
+  <script src="js/protocol-codec.js?v=259"></script>
+  <script src="js/lobby-games.js?v=259"></script>
+  <script src="js/lobby-leaderboard.js?v=259"></script>
+  <script src="js/lobby-history.js?v=259"></script>
+  <script src="js/room-waiting.js?v=259"></script>
+  <script src="js/high-card.js?v=259"></script>
+  <script src="js/blackjack.js?v=259"></script>
+  <script src="js/account.js?v=259"></script>
+  <script src="app.js?v=259"></script>
 </body>
 </html>
