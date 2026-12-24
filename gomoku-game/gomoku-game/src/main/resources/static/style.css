@@ -3792,6 +3792,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
   .friend-row { flex-wrap: wrap; }
   .friend-row .friend-room { flex-basis: 100%; }
   .friend-mini { min-width: 44px; min-height: 44px; }
+  .quest-claim { min-width: 44px; min-height: 44px; }
 }
 
 /* ============ 好友私聊弹窗 ============ */

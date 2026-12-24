@@ -1,5 +1,11 @@
 # 进度记录
 
+## 2026-12-24：每日任务领取触控区 v258
+
+- 动态任务状态审计发现 `.quest-claim` 只有 28px 高，移动端全局按钮规则无法覆盖该类；补齐移动端 `min-width/min-height:44px`。
+- 验证：node --check（app.js、sw.js）、npm run typecheck:frontend、Maven package -DskipTests、git diff --check；隔离 390px 页面强制渲染可领取任务回归 **2/2**，确认按钮 44×44、页面无横向溢出且浏览器无脚本错误；完整项目门禁随后执行。
+- 静态资源更新为 ?v=258 / gomoku-shell-v190。
+
 ## 2026-12-24：好友动态操作触控区 v257
 
 - 真实样式审计发现 `.friend-mini` 的 `min-height:0` 覆盖了移动端全局 44px 规则，好友申请/好友列表中的私聊、组队、约战、同意/拒绝和移除按钮会缩成约 20px；移动端统一补齐 `min-width/min-height:44px`。
