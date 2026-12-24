@@ -1,5 +1,11 @@
 # 进度记录
 
+## 2026-12-24：好友动态操作触控区 v257
+
+- 真实样式审计发现 `.friend-mini` 的 `min-height:0` 覆盖了移动端全局 44px 规则，好友申请/好友列表中的私聊、组队、约战、同意/拒绝和移除按钮会缩成约 20px；移动端统一补齐 `min-width/min-height:44px`。
+- 验证：node --check（app.js、sw.js）、npm run typecheck:frontend、Maven package -DskipTests、git diff --check；隔离双身份好友真实浏览器回归 **7/7**，覆盖申请/同意、390px 双端无横向溢出、所有好友操作按钮达到 44×44 和浏览器无脚本错误；完整项目门禁随后执行。
+- 静态资源更新为 ?v=257 / gomoku-shell-v189。
+
 ## 2026-12-24：好友约战选择器触控区 v256
 
 - 390px 大厅表单审计发现好友约战玩法下拉框只有 27px 高，补齐 `min-height:44px` 并保持原有好友约战逻辑。
@@ -25,7 +31,7 @@
 ## 2026-12-23：派对玩法动态按钮触控区 v252
 
 - 静态样式审计发现 doudizhu-bids button 与 bomb-cat-special button 只有 padding，没有明确 44px 最小触控高度；补齐两类动态行动按钮的最小 44px 高度。
-- 待验证：Node/TypeScript/Maven、完整门禁，以及斗地主/炸弹猫移动端按钮几何回归。
+- 验证：node --check（app.js、sw.js）、npm run typecheck:frontend、Maven package -DskipTests、git diff --check；斗地主真实 Chrome **34/34**、炸弹猫真实 Chrome **9/9**，完整项目门禁通过 `Project verification passed: cache version 252`。
 - 静态资源更新为 ?v=252 / gomoku-shell-v184。
 ## 2026-12-23：聊天送达确认与限流反馈 v251
 
