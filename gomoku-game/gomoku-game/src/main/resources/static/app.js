@@ -6600,7 +6600,7 @@ function renderFriends(data) {
     const badge = unread ? '<span class="dm-badge" title="未读私聊">' + unread + '</span>' : '';
     // 邀请组队只对在线好友可用：离线时点击只会得到错误，直接把按钮收起来更清楚
     const inviteBtn = (f.online && !sameParty)
-      ? '<button class="btn-outline friend-mini" title="邀请组队" onclick="inviteToParty(\'' + f.id + '\')">👥</button>'
+      ? '<button type="button" class="btn-outline friend-mini" title="邀请组队" aria-label="邀请组队" onclick="inviteToParty(\'' + f.id + '\')">👥</button>'
       : '';
     const pendingDuel = duelData.outgoing.some(invite => invite.toId === f.id)
       || duelData.incoming.some(invite => invite.fromId === f.id);
@@ -6615,10 +6615,10 @@ function renderFriends(data) {
         : '<span class="friend-name">' + escHtml(f.name || '玩家') + '</span>')
       + partyChip + badge
       + '<span class="friend-room">' + roomLabel + '</span>'
-      + '<button class="btn-outline friend-mini" title="私聊" onclick="openFriendChat(\'' + f.id + '\')">💬</button>'
+      + '<button type="button" class="btn-outline friend-mini" title="私聊" aria-label="私聊" onclick="openFriendChat(\'' + f.id + '\')">💬</button>'
       + duelButton
       + inviteBtn
-      + '<button class="leave-btn friend-mini" onclick="removeFriendById(\'' + f.id + '\')">✕</button>'
+      + '<button type="button" class="leave-btn friend-mini" title="删除好友" aria-label="删除好友" onclick="removeFriendById(\'' + f.id + '\')">✕</button>'
       + '</div>';
   }).join('');
 }
