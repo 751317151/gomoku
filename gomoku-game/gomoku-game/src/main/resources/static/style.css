@@ -3760,7 +3760,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 }
 
 .coach-panel { padding: 14px; border-top: 1px solid var(--border); font-size: .8rem; line-height: 1.6; }
-.coach-panel summary { cursor: pointer; color: var(--accent); min-height: 32px; }
+.coach-panel summary { cursor: pointer; color: var(--accent); min-height: 44px; display: flex; align-items: center; }
 #coach-answer { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ============ 好友面板 ============ */
@@ -4069,7 +4069,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .recent-relation { flex: 0 0 auto; color: var(--accent); font-size: .62rem; }
 @media (max-width: 640px) {
   .recent-player-row { min-height: 44px; }
-  .recent-player-row .friend-mini { min-height: 36px; }
+  .recent-player-row .friend-mini { min-width: 44px; min-height: 44px; }
 }
 @media(max-width:700px) {
   .battleship-table { padding:17px 12px; gap:13px; border-radius:13px; }
@@ -4157,7 +4157,7 @@ header {
 .lobby-actions .btn-solo-top:hover { border-color: rgba(217, 182, 107, .58); color: var(--accent2); background: rgba(217, 182, 107, .1); }
 .player-count-label { padding: 6px 9px; border: 1px solid rgba(190, 205, 174, .16); border-radius: 8px; color: #a8b9aa; background: rgba(12, 35, 28, .62); font-size: .74rem; }
 .player-count-label select { border: 0; color: #e7ddc3; background: transparent; font: inherit; }
-.join-code-input { width: 112px; min-height: 40px; padding: 7px 10px; border-color: rgba(190, 205, 174, .2); border-radius: 8px; background: rgba(5, 21, 17, .58); }
+.join-code-input { width: 112px; min-height: 44px; padding: 7px 10px; border-color: rgba(190, 205, 174, .2); border-radius: 8px; background: rgba(5, 21, 17, .58); }
 
 .lobby-hero {
   position: relative;
@@ -4197,7 +4197,7 @@ header {
 .lobby-hero-current-separator { width: 1px; height: 20px; background: rgba(213, 195, 145, .28); }
 .lobby-hero-current-name { color: #f0d998; font-size: .9rem; font-weight: 700; }
 .lobby-hero-current small { color: #aec0af; font-size: .7rem; }
-.lobby-hero-current button { min-height: 32px; padding: 4px 9px; border: 1px solid rgba(217, 182, 107, .42); border-radius: 7px; color: #f0d998; background: rgba(217, 182, 107, .08); font: inherit; font-size: .68rem; cursor: pointer; }
+.lobby-hero-current button { min-width: 44px; min-height: 44px; padding: 4px 9px; border: 1px solid rgba(217, 182, 107, .42); border-radius: 7px; color: #f0d998; background: rgba(217, 182, 107, .08); font: inherit; font-size: .68rem; cursor: pointer; }
 .lobby-hero-current button[hidden] { display: none; }
 .lobby-hero-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
 .lobby-hero-actions button { min-height: 48px; padding: 11px 18px; border-radius: 9px; font: 700 .83rem 'Noto Serif SC', serif; cursor: pointer; transition: transform .18s, background .18s, border-color .18s, box-shadow .18s; }
