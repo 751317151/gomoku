@@ -35,7 +35,7 @@ function prepare(type, count = 0, seq = 0) {
   const node = { textContent: '手数: ' + count };
   const board = plain(context.GameModules[type].initialBoard());
   const before = plain(board);
-  const calls = { draw: [], turn: [], chat: [], sound: 0, connection: [] };
+  const calls = { draw: [], turn: [], chat: [], sound: 0, pulse: 0, connection: [] };
   Object.assign(context, { currentGameType: type, currentTurn: 1, moveCount: count, moveSeq: seq,
     board, players: { passing: { name: '过手玩家' } }, selectedFrom: { row: 1, col: 1 }, lastMove: [1, 1],
     rpgView: { stale: true }, timerData: { stale: true }, actionVersion: 1, roomId: 'pass-room',
@@ -44,6 +44,7 @@ function prepare(type, count = 0, seq = 0) {
     updateTurnStatus() { calls.turn.push({ count: context.moveCount, seq: context.moveSeq }); },
     addChat(text, kind) { calls.chat.push({ text, kind }); },
     playStoneSound() { calls.sound++; },
+    showStonePulse() { calls.pulse++; },
     updateConnectionState(state, roomId) { calls.connection.push({ state, roomId }); }
   });
   return { node, board, before, calls };
@@ -63,6 +64,7 @@ function verify(state, count, seq, updates = 1) {
   assert.equal(context.selectedFrom, null, 'New action clears selection');
   assert.deepEqual(plain(context.board), state.before, 'PASS without effects leaves all board cells untouched');
   assert.equal(state.calls.sound, 0, 'A PASS never plays the stone sound');
+  assert.equal(state.calls.pulse, 0, 'A PASS never triggers a landing effect');
   assert.equal(state.calls.draw.length, updates); assert.equal(state.calls.turn.length, updates);
   assert.deepEqual(state.calls.draw.at(-1), { count, seq });
   assert.deepEqual(state.calls.turn.at(-1), { count, seq });

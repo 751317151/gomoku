@@ -456,7 +456,31 @@ function drawBoardKeyboardCursor(module) {
   ctx.restore();
 }
 
+let stonePulse = null;
+
+function showStonePulse(game) {
+  if (!lastMove || replayMode || gameState !== 'PLAYING'
+      || (game !== GameModules.GOMOKU && game !== GameModules.GO9)
+      || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const [row, col] = lastMove;
+  const pulse = document.createElement('span');
+  pulse.className = 'stone-pulse';
+  pulse.setAttribute('aria-hidden', 'true');
+  pulse.style.left = (game.padding + col * game.cell) * 100 / canvas.width + '%';
+  pulse.style.top = (game.padding + row * game.cell) * 100 / canvas.height + '%';
+  pulse.style.width = game.cell * 100 / canvas.width + '%';
+  const clear = () => {
+    pulse.remove();
+    if (stonePulse?.element === pulse) stonePulse = null;
+  };
+  pulse.addEventListener('animationend', clear);
+  pulse.addEventListener('animationcancel', clear);
+  stonePulse = { element: pulse, move: lastMove, clear };
+  canvas.after(pulse);
+}
+
 function drawBoard() {
+  if (stonePulse && (stonePulse.move !== lastMove || replayMode || gameState !== 'PLAYING')) stonePulse.clear();
   const m = mod();
   // 非棋盘玩法走 HTML 面板，没有画布可画。
   // 模块用 render: 'renderCardPanel' 声明自己的渲染函数，
@@ -4429,7 +4453,10 @@ function handleGameMove(msg) {
   document.getElementById('move-count').textContent = '手数: ' + moveCount;
   updateTurnStatus();
   drawBoard();
-  if (r !== -2) playStoneSound();
+  if (r !== -2) {
+    playStoneSound();
+    showStonePulse(m);
+  }
 }
 
 /** 本局结算时生效的限时活动（由 GAME_OVER 下发，用于在结算页解释额外经验） */
@@ -9163,6 +9190,92 @@ initGameModule('GOMOKU');
 drawBoard();
 
 // 回车加入
+function initOpeningChallenge() {
+  const opening = document.getElementById('opening');
+  if (!opening) return;
+  opening.open = !window.matchMedia('(max-width:900px)').matches;
+  const art = document.getElementById('opening-art');
+  const points = document.getElementById('opening-points');
+  const tip = document.getElementById('opening-tip');
+  const action = document.getElementById('opening-action');
+  const game = { ...GameModules.GOMOKU, rows: 7, cols: 7, cell: 64, padding: 58 };
+  art.width = art.height = game.canvasSize();
+  points.style.inset = (game.padding - game.cell / 2) * 100 / art.width + '%';
+  const puzzles = [
+    { line: [22,23,24,25,26], gap: 26, extra: [16], white: [21,15,17,30,32], hint: '第 4 行，沿着黑子向右看' },
+    { line: [8,16,24,32,40], gap: 16, extra: [23,25,31], white: [9,15,17,22,30,33,39], hint: '从 B2 向右下方看，补上断点' },
+    { line: [6,12,18,24,30], gap: 18, extra: [9,16,17,22,31,38], white: [5,10,11,15,19,23,25,29,32,37], hint: '从右上角沿斜线向左下方找' }
+  ];
+  let stage = 0, solved = null, position;
+  function winningMove(row, col) {
+    for (const [dr, dc] of [[0,1],[1,0],[1,1],[1,-1]]) {
+      const winLine = [[row, col]];
+      for (const direction of [-1, 1]) {
+        for (let step = direction; position[row + step * dr]?.[col + step * dc] === 1; step += direction) {
+          winLine.push([row + step * dr, col + step * dc]);
+        }
+      }
+      if (winLine.length >= 5) return { lastMove: [row, col], winLine };
+    }
+    return null;
+  }
+  const buttons = [];
+  function render() {
+    const puzzle = puzzles[stage];
+    const coords = index => [Math.floor(index / 7), index % 7];
+    position = game.initialBoard();
+    buttons.forEach((button, index) => {
+      const [row, col] = coords(index);
+      const black = puzzle.extra.includes(index) || (puzzle.line.includes(index) && index !== puzzle.gap)
+        || (solved && solved.lastMove[0] === row && solved.lastMove[1] === col);
+      const stone = black ? 1 : puzzle.white.includes(index) ? 2 : 0;
+      position[row][col] = stone;
+      button.setAttribute('aria-label', 'ABCDEFG'[col] + (row + 1) + ' ' + ['空位','黑子','白子'][stone]);
+    });
+    game.draw(art.getContext('2d'), position, solved || {});
+    document.getElementById('opening-stage').textContent = `试玩 · ${stage + 1} / ${puzzles.length}`;
+    action.textContent = !solved ? '给我提示' : stage === puzzles.length - 1 ? '再玩一次' : '下一关';
+  }
+  function select(index) {
+    buttons.forEach((button, point) => button.tabIndex = index === point ? 0 : -1);
+    buttons[index].focus();
+  }
+  for (let index = 0; index < 49; index++) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.tabIndex = index === 24 ? 0 : -1;
+    button.onkeydown = event => {
+      const offset = {ArrowUp:-7, ArrowDown:7, ArrowLeft:-1, ArrowRight:1}[event.key];
+      if (!offset) return;
+      event.preventDefault();
+      const next = index + offset;
+      if (buttons[next] && Math.abs(next % 7 - index % 7) <= 1) select(next);
+    };
+    button.onclick = () => {
+      if (solved) return;
+      select(index);
+      if (position[Math.floor(index / 7)][index % 7]) { tip.textContent = '这里已有棋子，请选空位'; return; }
+      solved = winningMove(Math.floor(index / 7), index % 7);
+      if (!solved) { tip.textContent = '这一步还连不成五，再试试'; return; }
+      render();
+      tip.textContent = stage === puzzles.length - 1 ? '三关全胜！进入大厅，来一局完整对战吧' : '五子连珠！你赢了';
+      action.focus();
+      playStoneSound();
+    };
+    buttons.push(button);
+    points.appendChild(button);
+  }
+  action.onclick = () => {
+    if (!solved) { tip.textContent = puzzles[stage].hint; return; }
+    stage = (stage + 1) % puzzles.length;
+    solved = null;
+    tip.textContent = '执黑，点一个空位连成五子';
+    render();
+    select(24);
+  };
+  render();
+}
+initOpeningChallenge();
 document.getElementById('player-name').addEventListener('keydown', e => {
   if (e.key === 'Enter') joinGame();
 });

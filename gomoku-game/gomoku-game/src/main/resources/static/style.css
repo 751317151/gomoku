@@ -102,14 +102,35 @@
   #login-screen {
     position: fixed;
     inset: 0;
-    background: rgba(0,0,0,0.92);
+    background: radial-gradient(ellipse at 30% 36%, #214936, #0a211b 48%, #051310);
+    gap: clamp(24px, 6vw, 110px);
+    overflow: auto;
+    padding: 22px 0;
+    box-sizing: border-box;
+    align-items: safe center;
     display: flex;
-    align-items: center;
     justify-content: center;
     z-index: 1000;
     backdrop-filter: blur(4px);
   }
 
+  #login-screen:has(#invite-landing:not([hidden])) #opening { display:none; }
+  #opening { width:min(41vw, 49vh, 450px); color:#fff1ce; text-align:center; }
+  #opening summary { cursor:pointer; font: bold 1.7rem/1.6 serif; letter-spacing:.12em; }
+  #opening-stage { font: 14px sans-serif; letter-spacing:.06em; color:#edce88; }
+  #opening-tip { margin:6px 0 16px; color:#daebdc; font-size:15px; }
+  .opening-board { position:relative; box-shadow:0 6px #582d12,0 20px 48px #0006; }
+  #opening-art { display:block; width:100%; }
+  #opening-points { position:absolute; display:grid; grid-template-columns:repeat(7,1fr); }
+  #opening-points button { padding:0; background:none; border:none; border-radius:50%; cursor:pointer; }
+  #opening-points button:focus-visible, #opening-points button:hover { outline:2px solid #97391c; outline-offset:-2px; }
+  #opening-action { position:relative; margin-top:22px; min-height:44px; }
+  @media(max-width:900px) {
+    #login-screen { flex-direction:column; justify-content:safe center; gap:12px; }
+    #login-screen > * { flex-shrink:0; }
+    #opening { width:min(90vw,380px); }
+    #opening summary { font-size:1.2rem; line-height:44px; }
+  }
   .login-box {
     background: var(--surface);
     border: 1px solid var(--border);
@@ -1281,6 +1302,24 @@
 
   .board-wrapper {
     position: relative;
+  }
+
+  .stone-pulse {
+    position: absolute;
+    pointer-events: none;
+    aspect-ratio: 1;
+    box-sizing: border-box;
+    border: 2px solid #fff3ba;
+    border-radius: 50%;
+    box-shadow: 0 0 0 1px #a74912, 0 0 8px #ffbd42;
+    animation: stone-impact 380ms ease-out both;
+  }
+  @keyframes stone-impact {
+    from { transform: translate(-50%, -50%) scale(.78); opacity: 1; }
+    to { transform: translate(-50%, -50%) scale(1.65); opacity: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .stone-pulse { display: none; }
   }
 
   /* === RECONNECT BAR === */

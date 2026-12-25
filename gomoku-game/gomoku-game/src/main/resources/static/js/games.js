@@ -33,13 +33,15 @@
 
     const grad = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, 0, x, y, r);
     if (side === BLACK) {
-      grad.addColorStop(0, '#666');
-      grad.addColorStop(0.4, '#222');
-      grad.addColorStop(1, '#0a0a0a');
+      grad.addColorStop(0, '#495569');
+      grad.addColorStop(0.46, '#1c2431');
+      grad.addColorStop(0.86, '#080a11');
+      grad.addColorStop(1, '#343337');
     } else {
       grad.addColorStop(0, '#ffffff');
-      grad.addColorStop(0.5, '#eeebe4');
-      grad.addColorStop(1, '#c8c4bc');
+      grad.addColorStop(0.56, '#fffaf0');
+      grad.addColorStop(0.91, '#c9c2b6');
+      grad.addColorStop(1, '#f1dec4');
     }
     ctx.fillStyle = grad;
     ctx.beginPath();
@@ -48,9 +50,9 @@
     ctx.shadowColor = 'transparent';
 
     // 高光
-    const hi = ctx.createRadialGradient(x - r * 0.35, y - r * 0.35, 0, x, y, r * 0.8);
+    const hi = ctx.createRadialGradient(x - r * 0.35, y - r * 0.43, 0, x - r * 0.3, y - r * 0.4, r * 0.38);
     hi.addColorStop(0, side === BLACK ? 'rgba(255,255,255,0.2)' : 'rgba(255,255,255,0.7)');
-    hi.addColorStop(1, 'transparent');
+    hi.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = hi;
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
@@ -58,47 +60,80 @@
 
     // 最后落子标记
     if (isLast) {
-      ctx.fillStyle = side === BLACK ? 'rgba(255,80,80,0.9)' : 'rgba(220,60,60,0.9)';
+      ctx.fillStyle = side === BLACK ? '#ff6345' : '#bf2719';
       ctx.beginPath();
       ctx.arc(x, y, r * 0.25, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = '#fff1c7';
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
     }
 
     // 获胜连线高亮
     if (isWin) {
-      ctx.strokeStyle = 'rgba(255,60,60,0.9)';
-      ctx.lineWidth = 3;
-      ctx.shadowColor = 'rgba(255,60,60,0.8)';
-      ctx.shadowBlur = 12;
+      ctx.strokeStyle = '#872910';
+      ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.arc(x, y, r + 3, 0, Math.PI * 2);
+      ctx.arc(x, y, r - 1, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#ffdf79';
       ctx.stroke();
     }
     ctx.restore();
   }
 
   // ---------- 木纹棋盘背景（交叉点类共用） ----------
-  function drawWood(ctx, size) {
+  const woodPanels = new Map();
+  function drawWood(target, size) {
+    if (woodPanels.has(size)) {
+      target.drawImage(woodPanels.get(size), 0, 0);
+      return;
+    }
+    if (!target.canvas?.ownerDocument || !target.drawImage) {
+      paintWood(target, size);
+      return;
+    }
+    const panel = target.canvas.ownerDocument.createElement('canvas');
+    panel.width = panel.height = size;
+    const ctx = panel.getContext('2d');
+    paintWood(ctx || target, size);
+    if (!ctx) return;
+    woodPanels.set(size, panel);
+    target.drawImage(panel, 0, 0);
+  }
+
+  function paintWood(ctx, size) {
     const grad = ctx.createLinearGradient(0, 0, size, size);
-    grad.addColorStop(0, '#c9a55e');
-    grad.addColorStop(0.5, '#d4b070');
-    grad.addColorStop(1, '#b8914a');
+    grad.addColorStop(0, '#e6af6c');
+    grad.addColorStop(0.32, '#f6d297');
+    grad.addColorStop(0.76, '#e6b477');
+    grad.addColorStop(1, '#c9894e');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
 
-    ctx.strokeStyle = 'rgba(100,60,10,0.06)';
-    ctx.lineWidth = 1;
-    for (let i = 0; i < size; i += 4) {
+    for (let grain = -12; grain < size + 12; grain += 1.7) {
+      ctx.strokeStyle = Math.sin(grain * 31) > 0 ? '#85491212' : '#fff2bf29';
+      ctx.lineWidth = 1 + 0.65 * Math.sin(grain * 3);
       ctx.beginPath();
-      ctx.moveTo(0, i + Math.sin(i * 0.05) * 3);
-      ctx.lineTo(size, i + Math.sin(i * 0.05 + 1) * 3);
+      for (let along = 0; along <= size + 12; along += 12) {
+        const bend = 6 * Math.sin(grain * 0.035 + along * 0.009)
+          + 2 * Math.sin(along * 0.025 - grain * 0.06);
+        ctx.lineTo(grain + bend, along);
+      }
       ctx.stroke();
     }
+    ctx.strokeStyle = '#663215';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(0, 0, size, size);
+    ctx.strokeStyle = '#ffe2a8';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(2.5, 2.5, size - 5, size - 5);
   }
 
   function drawGrid(ctx, size, padding, cell, n) {
-    ctx.strokeStyle = '#7a5c2e';
-    ctx.lineWidth = 0.8;
+    ctx.strokeStyle = '#613a1e';
+    ctx.lineWidth = 1.2;
     for (let i = 0; i < n; i++) {
       const p = padding + i * cell;
       ctx.beginPath();
@@ -116,13 +151,19 @@
   }
 
   function drawCoords(ctx, size, padding, cell, n) {
-    ctx.fillStyle = 'rgba(80,50,15,0.7)';
-    ctx.font = '10px JetBrains Mono, monospace';
+    ctx.save();
+    ctx.fillStyle = '#542e16';
+    ctx.font = 'bold 14px monospace';
+    ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
     for (let i = 0; i < n; i++) {
-      ctx.fillText(letters[i] || String(i + 1), padding + i * cell, padding - 10);
-      ctx.fillText(i + 1, padding - 18, padding + i * cell + 4);
+      const point = padding + i * cell;
+      for (const margin of [17, size - 17]) {
+        ctx.fillText(letters[i] || String(i + 1), point, margin);
+        ctx.fillText(i + 1, margin, point);
+      }
     }
+    ctx.restore();
   }
   const letters = 'ABCDEFGHJKLMNOPQRSTUVWXYZ';
 
@@ -165,7 +206,7 @@
   const GOMOKU = {
     name: '五子棋',
     rows: 15, cols: 15,
-    cell: 40, padding: 30,
+    cell: 40, padding: 46,
     keyboardGrid: 'intersection',
     stepTime: 30, totalTime: 300,
     footer: '15×15 标准五子棋 · 黑棋先手 · 五连即胜',
@@ -189,7 +230,7 @@
       drawWood(ctx, size);
       drawGrid(ctx, size, this.padding, this.cell, this.cols);
       // 星位
-      const stars = [[7, 7], [3, 3], [3, 11], [11, 3], [11, 11]];
+      const stars = this.rows === 7 ? [[3, 3]] : [[7, 7], [3, 3], [3, 11], [11, 3], [11, 11]];
       ctx.fillStyle = '#6a4c1e';
       stars.forEach(([r, c]) => {
         ctx.beginPath();
@@ -224,7 +265,7 @@
   const GO9 = {
     name: '围棋 9路',
     rows: 9, cols: 9,
-    cell: 50, padding: 34,
+    cell: 50, padding: 50,
     keyboardGrid: 'intersection',
     stepTime: 60, totalTime: 600,
     footer: '9×9 围棋 · 黑贴 7.5 目 · 双方连续停一手终局',
