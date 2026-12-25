@@ -124,7 +124,9 @@
   #opening-points { position:absolute; display:grid; grid-template-columns:repeat(7,1fr); }
   #opening-points button { padding:0; background:none; border:none; border-radius:50%; cursor:pointer; }
   #opening-points button:focus-visible, #opening-points button:hover { outline:2px solid #97391c; outline-offset:-2px; }
-  #opening-action { position:relative; margin-top:22px; min-height:44px; }
+  #opening .btn-outline { position:relative; margin-top:22px; min-height:44px; }
+  #opening-challenge[hidden] { display:none; }
+  #opening-challenge { background:#edce88; color:#102a21; margin-right:8px; font-weight:bold; }
   @media(max-width:900px) {
     #login-screen { flex-direction:column; justify-content:safe center; gap:12px; }
     #login-screen > * { flex-shrink:0; }

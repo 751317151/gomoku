@@ -2109,7 +2109,7 @@ function getWsUrl() {
   return proto + '//' + location.host + '/ws';
 }
 
-async function joinGame() {
+async function joinGame(openingChallenge = false) {
   if (authMode !== 'guest') {
     if (!await authenticateAccount()) return;
   }
@@ -2122,11 +2122,11 @@ async function joinGame() {
     if (!response.ok) throw new Error('身份服务不可用');
     const identity = await response.json();
     if (identity.token) { guestToken = identity.token; savePreference('gomoku_guest', guestToken); }
-    connect(url);
+    connect(url, openingChallenge === true);
   } catch (_) { setStatusMsg('游客身份创建失败，请稍后重试', 'error'); document.getElementById('login-sub-status').textContent = '游客身份创建失败，请稍后重试'; }
 }
 
-function connect(url) {
+function connect(url, openingChallenge = false) {
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
   const tokenAtConnect = guestToken;
   let socket;
@@ -2176,7 +2176,8 @@ function connect(url) {
       socket.close();
       return;
     }
-    handleMessage(msg);
+    handleMessage(msg, openingChallenge);
+    if (msg.type === 'ROOM_LIST') openingChallenge = false;
   };
 
   socket.onmessage = (e) => {
@@ -3784,7 +3785,7 @@ function askSoloDifficulty(type, onConfirm) {
 // ============================================================
 // 消息处理
 // ============================================================
-function handleMessage(msg) {
+function handleMessage(msg, openingChallenge = false) {
   switch (msg.type) {
     case 'PING':
       heartbeatAwaiting = false;
@@ -3803,7 +3804,8 @@ function handleMessage(msg) {
         showLobby();
         updatePlayerCountSelector();
         loadLeaderboard();
-        maybeShowOnboarding();
+        if (openingChallenge && !pendingJoinCode) startSoloGame('GOMOKU');
+        else maybeShowOnboarding();
         // 邀请链接（/?room=CODE）：登录成功后直接进房，不用再点一次
         if (pendingJoinCode) {
           const code = pendingJoinCode;
@@ -9198,6 +9200,8 @@ function initOpeningChallenge() {
   const points = document.getElementById('opening-points');
   const tip = document.getElementById('opening-tip');
   const action = document.getElementById('opening-action');
+  const challenge = document.getElementById('opening-challenge');
+  challenge.onclick = () => joinGame(true);
   const game = { ...GameModules.GOMOKU, rows: 7, cols: 7, cell: 64, padding: 58 };
   art.width = art.height = game.canvasSize();
   points.style.inset = (game.padding - game.cell / 2) * 100 / art.width + '%';
@@ -9235,6 +9239,7 @@ function initOpeningChallenge() {
     game.draw(art.getContext('2d'), position, solved || {});
     document.getElementById('opening-stage').textContent = `试玩 · ${stage + 1} / ${puzzles.length}`;
     action.textContent = !solved ? '给我提示' : stage === puzzles.length - 1 ? '再玩一次' : '下一关';
+    challenge.hidden = !solved || stage !== puzzles.length - 1;
   }
   function select(index) {
     buttons.forEach((button, point) => button.tabIndex = index === point ? 0 : -1);
@@ -9258,8 +9263,8 @@ function initOpeningChallenge() {
       solved = winningMove(Math.floor(index / 7), index % 7);
       if (!solved) { tip.textContent = '这一步还连不成五，再试试'; return; }
       render();
-      tip.textContent = stage === puzzles.length - 1 ? '三关全胜！进入大厅，来一局完整对战吧' : '五子连珠！你赢了';
-      action.focus();
+      tip.textContent = challenge.hidden ? '五子连珠！你赢了' : '三关全胜！选个难度，来一局完整五子棋';
+      (challenge.hidden ? action : challenge).focus();
       playStoneSound();
     };
     buttons.push(button);
